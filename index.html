@@ -2193,6 +2193,7 @@
       });
       refreshAgencyViewIfOpen_();
       renderPendingTasks_();
+      if (Object.keys(allTemQR).length) setTimeout(scanNhapHoi_, 300);
       updateDashboard();
       if (currentTab === 'caidat') renderQuanLyMau_();
     }
@@ -3989,7 +3990,7 @@
     }
     function scanAskOk_() { const st = scanSt_; if (!st || !st.askSap) return; scanCong_(st, st.askSap, 1); scanBeep_('ok'); scanAskBo_(); renderScanList_(); }
     function scanAskBo_() { const st = scanSt_, el = document.getElementById('scanAsk'); if (st) { st.askSap = null; clearTimeout(st.askT); } if (el) el.classList.add('hidden'); }
-    function scanMode_(m) { const st = scanSt_; if (!st) return; st.mode = m; scanAskBo_(); ['mot', 'vien'].forEach(function(x) { const b = document.getElementById('scanMode_' + x); if (b) b.className = scanModeCls_(x === m); }); const msg = document.getElementById('scanMsg'); if (msg) msg.textContent = scanMsgTxt_(); }
+    function scanMode_(m) { const st = scanSt_; if (!st) return; st.mode = m; scanNhapLuu_(); scanAskBo_(); ['mot', 'vien'].forEach(function(x) { const b = document.getElementById('scanMode_' + x); if (b) b.className = scanModeCls_(x === m); }); const msg = document.getElementById('scanMsg'); if (msg) msg.textContent = scanMsgTxt_(); }
     function scanModeCls_(on) { return 'px-3 py-2 rounded-lg text-sm font-semibold ' + (on ? 'bg-white text-gray-900' : 'bg-white/20 text-white'); }
     function scanMsgTxt_() { return scanSt_ && scanSt_.mode === 'vien' ? 'Đếm từng viên: đưa camera ra khỏi tem 2 giây rồi vào tem kế tiếp' : 'Mỗi mã tính 1 lần. Quét lại mã đã có, app sẽ hỏi'; }
     function scanUndo_() { const st = scanSt_; if (!st || !st.lastAdd) return; scanAdjust_(st.lastAdd.sap, -1); st.lastAdd = null; toast('Đã bớt 1 viên vừa quét'); }
@@ -4023,8 +4024,50 @@
         '<span class="w-8 text-center text-xl font-extrabold">' + n + '</span>' +
         '<button type="button" data-s="' + escHtml_(sap) + '" onclick="scanAdjust_(this.dataset.s,1)" class="w-9 h-9 rounded-lg border text-lg font-bold">+</button></div></div>';
     }
+    // Điện thoại hay tắt trang khi qua app khác (nghe máy, Zalo, camera) -> vào lại trang tải lại từ đầu.
+    // Kết quả quét dở được giữ trên máy 24 giờ: vào lại app hiện thanh "Quét tiếp", mở lại máy quét đúng đại lý với số đã đếm.
+    const SCAN_NHAP_KEY = 'scan_nhap_v1';
+    function scanNhapLuu_() {
+      const st = scanSt_; if (!st) return;
+      try {
+        if (!st.order.length && !Object.keys(st.unknown).length) localStorage.removeItem(SCAN_NHAP_KEY);
+        else localStorage.setItem(SCAN_NHAP_KEY, JSON.stringify({ t: Date.now(), agency: st.agency, counts: st.counts, order: st.order, unknown: st.unknown, mode: st.mode }));
+      } catch (e) {}
+    }
+    function scanNhapDoc_() {
+      try { const n = JSON.parse(localStorage.getItem(SCAN_NHAP_KEY) || 'null'); if (n && n.agency && Date.now() - n.t < 24 * 3600e3) return n; } catch (e) {}
+      return null;
+    }
+    function scanNhapXoa_() { try { localStorage.removeItem(SCAN_NHAP_KEY); } catch (e) {} const b = document.getElementById('scanNhapBar'); if (b) b.remove(); }
+    let scanNhapDaHoi_ = false;
+    function scanNhapHoi_() {
+      if (scanNhapDaHoi_ || scanSt_) return;
+      const n = scanNhapDoc_(); if (!n) return;
+      scanNhapDaHoi_ = true;
+      const tong = n.order.reduce(function(s, k) { return s + (n.counts[k] || 0); }, 0), gio = new Date(n.t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      const b = document.createElement('div'); b.id = 'scanNhapBar';
+      b.className = 'fixed left-3 right-3 bottom-3 z-[65] bg-gray-900 text-white rounded-xl p-3 shadow-2xl';
+      b.innerHTML = '<p class="text-sm">Đang quét dở tại <b>' + escHtml_(n.agency) + '</b>: ' + n.order.length + ' mã · ' + tong + ' viên (lúc ' + gio + ')</p>' +
+        '<div class="flex gap-2 mt-2"><button type="button" onclick="scanNhapTiep_()" class="flex-1 bg-green-600 rounded-lg py-3 font-semibold">📷 Quét tiếp</button>' +
+        '<button type="button" onclick="if(confirm(\'Bỏ kết quả quét dở này?\')) scanNhapXoa_()" class="px-4 bg-white/15 rounded-lg py-3 font-semibold">Bỏ</button></div>';
+      document.body.appendChild(b);
+    }
+    function scanNhapTiep_() {
+      const n = scanNhapDoc_(); if (!n) { scanNhapXoa_(); return; }
+      if (!Object.keys(allTemQR).length) { toast('Đang tải dữ liệu, anh đợi vài giây rồi bấm lại'); return; }
+      const b = document.getElementById('scanNhapBar'); if (b) b.remove();
+      switchTab('agencyView');
+      const sel = document.getElementById('agencyViewSelect');
+      if (sel && ![...sel.options].some(function(o) { return o.value === n.agency; }) && typeof toggleAgencyScope === 'function') toggleAgencyScope(true);
+      if (sel) sel.value = n.agency;
+      loadAgencyView();
+      openScan_();
+    }
+    document.addEventListener('visibilitychange', function() { if (document.hidden) scanNhapLuu_(); });
+
     function renderScanList_() {
       const st = scanSt_; if (!st) return;
+      scanNhapLuu_();
       const el = document.getElementById('scanList'); if (!el) return;
       const tong = st.order.reduce(function(s, k) { return s + (st.counts[k] || 0); }, 0);
       const nUnk = Object.keys(st.unknown).length;
@@ -4061,6 +4104,9 @@
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { alert('Máy quét tem chỉ chạy ở bản web (HTTPS) và trình duyệt có hỗ trợ camera. Trong bản Apps Script camera bị chặn.'); return; }
       scanSt_ = { agency: currentAgencyForView, counts: {}, order: [], unknown: {}, seen: {}, pending: {}, mode: 'mot', running: false, stream: null, detector: null, torch: false, busy: false, last: 0 };
       try { scanSt_.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+      const nhap = scanNhapDoc_();
+      if (nhap && nhap.agency === scanSt_.agency) { scanSt_.counts = nhap.counts || {}; scanSt_.order = nhap.order || []; scanSt_.unknown = nhap.unknown || {}; scanSt_.mode = nhap.mode || 'mot'; scanSt_.tiep = true; }
+      { const b = document.getElementById('scanNhapBar'); if (b) b.remove(); }
       const ov = document.createElement('div');
       ov.id = 'scanOverlay';
       ov.className = 'fixed inset-0 z-[70] bg-black flex flex-col';
@@ -4071,13 +4117,14 @@
         '<div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="w-60 h-60 border-4 border-white/70 rounded-2xl"></div></div>' +
         '<div id="scanMsg" class="absolute bottom-2 left-0 right-0 text-center text-white text-sm px-3"></div>' +
         '<label class="absolute top-3 left-3 bg-white/90 text-gray-900 text-sm font-semibold px-3 py-2 rounded-lg cursor-pointer">📸 Chụp ảnh tem<input type="file" accept="image/*" capture="environment" class="hidden" onchange="scanFromPhoto_(this)"></label>' +
-        '<div class="absolute top-3 right-3 flex gap-1 bg-black/40 p-1 rounded-xl"><button type="button" id="scanMode_mot" onclick="scanMode_(\'mot\')" class="' + scanModeCls_(true) + '">Mỗi mã 1 lần</button><button type="button" id="scanMode_vien" onclick="scanMode_(\'vien\')" class="' + scanModeCls_(false) + '">Đếm từng viên</button></div>' +
+        '<div class="absolute top-3 right-3 flex gap-1 bg-black/40 p-1 rounded-xl"><button type="button" id="scanMode_mot" onclick="scanMode_(\'mot\')" class="' + scanModeCls_(scanSt_.mode !== 'vien') + '">Mỗi mã 1 lần</button><button type="button" id="scanMode_vien" onclick="scanMode_(\'vien\')" class="' + scanModeCls_(scanSt_.mode === 'vien') + '">Đếm từng viên</button></div>' +
         '<div id="scanAsk" class="hidden absolute left-3 right-3 bottom-12 bg-white text-gray-900 rounded-xl p-3 shadow-xl"></div></div>' +
         '<div class="bg-white rounded-t-2xl p-3 max-h-[46vh] flex flex-col"><div class="flex items-center justify-between mb-2"><p id="scanSummary" class="font-bold text-sm"></p>' +
         '<div class="flex gap-2"><button type="button" onclick="scanUndo_()" class="border px-3 py-2 rounded-lg text-sm font-semibold">↶ Hoàn tác</button><button type="button" onclick="scanReview_()" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-semibold">Xong — xem lại</button></div></div>' +
         '<div id="scanList" class="overflow-y-auto flex-1"></div></div>';
       document.body.appendChild(ov);
       renderScanList_();
+      if (scanSt_.tiep) toast('Đã mở lại kết quả quét dở: ' + scanSt_.order.length + ' mã');
       await startScanCam_();
     }
 
@@ -4197,6 +4244,7 @@
       const st = scanSt_;
       if (st && !force && (st.order.length || Object.keys(st.unknown).length) && !confirm('Thoát và bỏ kết quả vừa quét?')) return;
       stopScanCam_();
+      scanNhapXoa_();
       try { if (st && st.ac && st.ac.close) st.ac.close(); } catch (e) {}
       const ov = document.getElementById('scanOverlay'); if (ov && ov.remove) ov.remove();
       scanSt_ = null;
