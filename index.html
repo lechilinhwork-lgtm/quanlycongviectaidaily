@@ -3922,7 +3922,10 @@
     // Quét QR trên tem giá (link dongtamshop.com/san-pham/...) -> tra ra Mã SAP qua sheet TemQR -> ghi nhận mẫu đại lý đang có.
     // Một tem chỉ được tính +1 khi nó VÀO khung hình sau khi đã rời khung ≥ SCAN_ABSENT_MS: giữ camera yên trên 1 tem không bị đếm đôi,
     // chuyển sang viên thứ 2 cùng mã thì +1. Chạy bằng BarcodeDetector (Chrome Android, quét nhiều tem 1 khung) hoặc jsQR (iPhone, từng tem).
-    const SCAN_ABSENT_MS = 700;
+    // Hai chế độ: "Mỗi mã 1 lần" (mặc định, kiểm kê thường mỗi mã 1 viên mẫu): mã đã quét thì KHÔNG tự cộng, hiện hộp hỏi "+1 viên / Bỏ qua".
+    //            "Đếm từng viên": tự +1 khi tem rời khung ≥ SCAN_ABSENT_MS rồi vào lại, có nút Hoàn tác.
+    // Cả hai: tem phải được đọc ra ≥ 2 lần liên tiếp mới tính (tránh đọc nhầm khi lướt camera).
+    const SCAN_ABSENT_MS = 2000, SCAN_STABLE_MS = 700;
     const SCAN_NO_DONG = new Set(['BM', 'MD', 'NSX']);
     let scanSt_ = null;
 
@@ -3947,32 +3950,61 @@
     }
 
     // Xử lý 1 lần "thấy" tem. now = mili-giây. Trả về kết quả nếu được tính, null nếu tem vẫn đang trong khung.
-    function scanHit_(st, text, now) {
+    function scanHit_(st, text, now, tuAnh) {
       const key = normLink_(text) || String(text);
+      if (!tuAnh) {
+        // đọc ổn định: lần thấy đầu chỉ ghi nhận, lần thứ 2 trong SCAN_STABLE_MS mới xét
+        const p = st.pending[key];
+        if (!p || now - p > SCAN_STABLE_MS) { st.pending[key] = now; if (st.seen[key] === undefined || now - st.seen[key] >= SCAN_ABSENT_MS) return null; }
+        st.pending[key] = now;
+      }
       const last = st.seen[key];
       st.seen[key] = now;
-      if (last !== undefined && now - last < SCAN_ABSENT_MS) return null;
+      if (!tuAnh && last !== undefined && now - last < SCAN_ABSENT_MS) return null;   // tem vẫn đang trong khung
       const r = resolveScan_(text);
       if (r.sap) {
-        st.counts[r.sap] = (st.counts[r.sap] || 0) + 1;
-        st.order = [r.sap].concat(st.order.filter(function(x) { return x !== r.sap; }));
+        if (st.counts[r.sap] && st.mode !== 'vien') return { type: 'hoi', sap: r.sap };   // đã quét rồi: hỏi, không tự cộng
+        scanCong_(st, r.sap, 1);
         return { type: 'ok', sap: r.sap };
       }
-      st.unknown[r.unknown] = (st.unknown[r.unknown] || 0) + 1;
+      if (st.unknown[r.unknown]) return null;   // tem lạ đã ghi rồi
+      st.unknown[r.unknown] = 1;
       return { type: 'unknown', link: r.unknown };
     }
+    function scanCong_(st, sap, d) {
+      st.counts[sap] = (st.counts[sap] || 0) + d;
+      st.order = [sap].concat(st.order.filter(function(x) { return x !== sap; }));
+      st.lastAdd = { sap: sap, t: Date.now() };
+    }
+    // Hộp hỏi khi quét lại mã đã có: không dừng camera, tự ẩn sau 6 giây
+    function scanAsk_(sap) {
+      const st = scanSt_, el = document.getElementById('scanAsk'); if (!st || !el) return;
+      const p = scanProd_(sap), n = st.counts[sap] || 0;
+      st.askSap = sap;
+      el.innerHTML = '<p class="text-sm"><b>' + escHtml_(p.tenApp || sap) + '</b> đã quét rồi (' + n + ' viên). Đây là viên khác?</p>' +
+        '<div class="flex gap-2 mt-2"><button type="button" onclick="scanAskOk_()" class="flex-1 bg-green-600 text-white rounded-lg py-3 font-semibold">+1 viên (thành ' + (n + 1) + ')</button>' +
+        '<button type="button" onclick="scanAskBo_()" class="flex-1 border border-gray-300 rounded-lg py-3 font-semibold">Bỏ qua</button></div>';
+      el.classList.remove('hidden');
+      clearTimeout(st.askT); st.askT = setTimeout(scanAskBo_, 6000);
+    }
+    function scanAskOk_() { const st = scanSt_; if (!st || !st.askSap) return; scanCong_(st, st.askSap, 1); scanBeep_('ok'); scanAskBo_(); renderScanList_(); }
+    function scanAskBo_() { const st = scanSt_, el = document.getElementById('scanAsk'); if (st) { st.askSap = null; clearTimeout(st.askT); } if (el) el.classList.add('hidden'); }
+    function scanMode_(m) { const st = scanSt_; if (!st) return; st.mode = m; scanAskBo_(); ['mot', 'vien'].forEach(function(x) { const b = document.getElementById('scanMode_' + x); if (b) b.className = scanModeCls_(x === m); }); const msg = document.getElementById('scanMsg'); if (msg) msg.textContent = scanMsgTxt_(); }
+    function scanModeCls_(on) { return 'px-3 py-2 rounded-lg text-sm font-semibold ' + (on ? 'bg-white text-gray-900' : 'bg-white/20 text-white'); }
+    function scanMsgTxt_() { return scanSt_ && scanSt_.mode === 'vien' ? 'Đếm từng viên: đưa camera ra khỏi tem 2 giây rồi vào tem kế tiếp' : 'Mỗi mã tính 1 lần. Quét lại mã đã có, app sẽ hỏi'; }
+    function scanUndo_() { const st = scanSt_; if (!st || !st.lastAdd) return; scanAdjust_(st.lastAdd.sap, -1); st.lastAdd = null; toast('Đã bớt 1 viên vừa quét'); }
 
     function scanBeep_(kind) {
       try {
         const ac = scanSt_ && scanSt_.ac; if (!ac) return;
         const t = ac.currentTime;
-        (kind === 'ok' ? [[880, 0, 0.09]] : [[330, 0, 0.1], [330, 0.15, 0.1]]).forEach(function(b) {
+        (kind === 'ok' ? [[880, 0, 0.09]] : kind === 'hoi' ? [[660, 0, 0.07], [660, 0.12, 0.07]] : [[330, 0, 0.1], [330, 0.15, 0.1]]).forEach(function(b) {
           const o = ac.createOscillator(), gn = ac.createGain();
           o.frequency.value = b[0]; o.type = 'sine'; gn.gain.value = 0.15;
           o.connect(gn); gn.connect(ac.destination); o.start(t + b[1]); o.stop(t + b[1] + b[2]);
         });
       } catch (e) {}
-      try { if (navigator.vibrate) navigator.vibrate(kind === 'ok' ? 60 : [60, 60, 60]); } catch (e) {}
+      try { if (navigator.vibrate) navigator.vibrate(kind === 'ok' ? 60 : kind === 'hoi' ? [30, 50, 30] : [60, 60, 60]); } catch (e) {}
     }
 
     function scanHeld_(sap) { return (allStock[sap] && allStock[sap][scanSt_.agency]) || 0; }
@@ -4027,7 +4059,7 @@
       if (!currentAgencyForView) { alert('Vui lòng chọn đại lý rồi bấm Xem'); return; }
       if (!Object.keys(allTemQR).length) { alert('Chưa có dữ liệu tem QR. Anh dán sheet TemQR vào Google Sheet rồi tải lại trang.'); return; }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { alert('Máy quét tem chỉ chạy ở bản web (HTTPS) và trình duyệt có hỗ trợ camera. Trong bản Apps Script camera bị chặn.'); return; }
-      scanSt_ = { agency: currentAgencyForView, counts: {}, order: [], unknown: {}, seen: {}, running: false, stream: null, detector: null, torch: false, busy: false, last: 0 };
+      scanSt_ = { agency: currentAgencyForView, counts: {}, order: [], unknown: {}, seen: {}, pending: {}, mode: 'mot', running: false, stream: null, detector: null, torch: false, busy: false, last: 0 };
       try { scanSt_.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
       const ov = document.createElement('div');
       ov.id = 'scanOverlay';
@@ -4038,9 +4070,11 @@
         '<div id="scanCam" class="relative flex-1 min-h-[30vh] bg-black overflow-hidden"><video id="scanVideo" playsinline muted autoplay class="absolute inset-0 w-full h-full object-cover"></video>' +
         '<div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="w-60 h-60 border-4 border-white/70 rounded-2xl"></div></div>' +
         '<div id="scanMsg" class="absolute bottom-2 left-0 right-0 text-center text-white text-sm px-3"></div>' +
-        '<label class="absolute top-3 left-3 bg-white/90 text-gray-900 text-sm font-semibold px-3 py-2 rounded-lg cursor-pointer">📸 Chụp ảnh tem<input type="file" accept="image/*" capture="environment" class="hidden" onchange="scanFromPhoto_(this)"></label></div>' +
+        '<label class="absolute top-3 left-3 bg-white/90 text-gray-900 text-sm font-semibold px-3 py-2 rounded-lg cursor-pointer">📸 Chụp ảnh tem<input type="file" accept="image/*" capture="environment" class="hidden" onchange="scanFromPhoto_(this)"></label>' +
+        '<div class="absolute top-3 right-3 flex gap-1 bg-black/40 p-1 rounded-xl"><button type="button" id="scanMode_mot" onclick="scanMode_(\'mot\')" class="' + scanModeCls_(true) + '">Mỗi mã 1 lần</button><button type="button" id="scanMode_vien" onclick="scanMode_(\'vien\')" class="' + scanModeCls_(false) + '">Đếm từng viên</button></div>' +
+        '<div id="scanAsk" class="hidden absolute left-3 right-3 bottom-12 bg-white text-gray-900 rounded-xl p-3 shadow-xl"></div></div>' +
         '<div class="bg-white rounded-t-2xl p-3 max-h-[46vh] flex flex-col"><div class="flex items-center justify-between mb-2"><p id="scanSummary" class="font-bold text-sm"></p>' +
-        '<button type="button" onclick="scanReview_()" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-semibold">Xong — xem lại</button></div>' +
+        '<div class="flex gap-2"><button type="button" onclick="scanUndo_()" class="border px-3 py-2 rounded-lg text-sm font-semibold">↶ Hoàn tác</button><button type="button" onclick="scanReview_()" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-semibold">Xong — xem lại</button></div></div>' +
         '<div id="scanList" class="overflow-y-auto flex-1"></div></div>';
       document.body.appendChild(ov);
       renderScanList_();
@@ -4069,7 +4103,7 @@
         try { if (msg) msg.textContent = 'Đang tải bộ quét mã...'; await ensureJsQR_(); } catch (e) { if (msg) msg.innerHTML = '<span class="bg-red-600 px-3 py-2 rounded-lg inline-block">' + escHtml_(e.message) + '</span>'; return; }
         st.cv = document.createElement('canvas');
       }
-      if (msg) msg.textContent = 'Đưa camera vào mã QR trên tem · chuyển sang tem khác để đếm thêm' + (st.detector ? '' : ' (bộ quét iPhone)');
+      if (msg) msg.textContent = scanMsgTxt_() + (st.detector ? '' : ' (bộ quét iPhone)');
       st.running = true;
       requestAnimationFrame(scanLoop_);
     }
@@ -4105,7 +4139,9 @@
           let changed = false;
           texts.forEach(function(tx) {
             const r = scanHit_(st, tx, t);
-            if (r) { changed = true; scanBeep_(r.type === 'ok' ? 'ok' : 'unknown'); }
+            if (!r) return;
+            if (r.type === 'hoi') { if (st.askSap !== r.sap) { scanBeep_('hoi'); scanAsk_(r.sap); } return; }
+            changed = true; scanBeep_(r.type === 'ok' ? 'ok' : 'unknown');
           });
           if (changed) renderScanList_();
         }).catch(function() {}).then(function() { st.busy = false; });
@@ -4135,8 +4171,8 @@
         }
         try { URL.revokeObjectURL(url); } catch (e) {}
         if (!text) { if (msg) msg.innerHTML = '<span class="bg-red-600 px-3 py-2 rounded-lg inline-block">Không đọc được mã QR — chụp gần hơn, đủ sáng, thẳng tem</span>'; return; }
-        delete st.seen[normLink_(text) || String(text)];        // mỗi tấm ảnh = 1 lần quét mới
-        const r = scanHit_(st, text, Date.now());
+        const r = scanHit_(st, text, Date.now(), true);        // mỗi tấm ảnh = 1 lần quét mới
+        if (r && r.type === 'hoi') { scanBeep_('hoi'); scanAsk_(r.sap); input.value = ''; if (msg) msg.textContent = scanMsgTxt_(); return; }
         scanBeep_(r && r.type === 'ok' ? 'ok' : 'unknown'); renderScanList_();
         const p = r && r.type === 'ok' ? scanProd_(r.sap) : null;
         if (msg) msg.innerHTML = p ? '<span class="bg-green-700 px-3 py-2 rounded-lg inline-block">Đã đọc: ' + escHtml_(p.tenApp) + '</span>' : '<span class="bg-amber-600 px-3 py-2 rounded-lg inline-block">Tem lạ — đã ghi nhận để bổ sung sau</span>';
