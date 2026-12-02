@@ -2194,6 +2194,7 @@
       refreshAgencyViewIfOpen_();
       renderPendingTasks_();
       if (Object.keys(allTemQR).length) setTimeout(scanNhapHoi_, 300);
+      setTimeout(suaNhapHoi_, 400);
       updateDashboard();
       if (currentTab === 'caidat') renderQuanLyMau_();
     }
@@ -3340,8 +3341,11 @@
         return;
       }
       if (currentAgencyForView !== agencyName) { agencyOpenPanel_ = ''; agencySizeSel_ = ''; agencySizeNganh_ = 'all'; hetSizeSel_ = ''; hetSizeNganh_ = 'all'; }   // đổi đại lý -> đóng hết các mục
+      const doiDL = currentAgencyForView !== agencyName;
       currentAgencyForView = agencyName;
-      agencyEditCart = {};
+      const suaDo = suaNhapDoc_(agencyName);
+      agencyEditCart = suaDo ? suaDo.cart : {};
+      if (suaDo && doiDL) setTimeout(function() { toast('Còn ' + Object.keys(suaDo.cart).length + ' mã đã sửa chưa cập nhật — kiểm lại rồi bấm Cập nhật hàng loạt'); }, 300);
       shareMode = false;           // đổi/tải lại đại lý -> thoát chế độ chọn mẫu chia sẻ
       shareSelected = new Set();
       renderAgencyViewFromCache();
@@ -4052,6 +4056,26 @@
         '<button type="button" onclick="if(confirm(\'Bỏ kết quả quét dở này?\')) scanNhapXoa_()" class="px-4 bg-white/15 rounded-lg py-3 font-semibold">Bỏ</button></div>';
       document.body.appendChild(b);
     }
+    let suaNhapDaHoi_ = false;
+    function suaNhapHoi_() {
+      if (suaNhapDaHoi_ || document.getElementById('scanNhapBar') || scanSt_) return;
+      const n = suaNhapDoc_(); if (!n || n.agency === currentAgencyForView) return;
+      suaNhapDaHoi_ = true;
+      const b = document.createElement('div'); b.id = 'suaNhapBar';
+      b.className = 'fixed left-3 right-3 bottom-3 z-[65] bg-gray-900 text-white rounded-xl p-3 shadow-2xl';
+      b.innerHTML = '<p class="text-sm">Còn <b>' + Object.keys(n.cart).length + ' mã</b> đã sửa số mẫu tại <b>' + escHtml_(n.agency) + '</b> chưa bấm cập nhật</p>' +
+        '<div class="flex gap-2 mt-2"><button type="button" onclick="suaNhapMo_()" class="flex-1 bg-green-600 rounded-lg py-3 font-semibold">Mở lại</button>' +
+        '<button type="button" onclick="if(confirm(\'Bỏ các số đã sửa này?\')){try{localStorage.removeItem(SUA_NHAP_KEY)}catch(e){};this.closest(\'#suaNhapBar\').remove()}" class="px-4 bg-white/15 rounded-lg py-3 font-semibold">Bỏ</button></div>';
+      document.body.appendChild(b);
+    }
+    function suaNhapMo_() {
+      const n = suaNhapDoc_(), b = document.getElementById('suaNhapBar'); if (b) b.remove(); if (!n) return;
+      switchTab('agencyView');
+      const sel = document.getElementById('agencyViewSelect');
+      if (sel && ![...sel.options].some(function(o) { return o.value === n.agency; }) && typeof toggleAgencyScope === 'function') toggleAgencyScope(true);
+      if (sel) sel.value = n.agency;
+      loadAgencyView();
+    }
     function scanNhapTiep_() {
       const n = scanNhapDoc_(); if (!n) { scanNhapXoa_(); return; }
       if (!Object.keys(allTemQR).length) { toast('Đang tải dữ liệu, anh đợi vài giây rồi bấm lại'); return; }
@@ -4358,7 +4382,7 @@
       html += shareMode ? shareBarHtml_() : '';
       html += `
         <div class="mobile-sticky-actionbar sticky top-0 z-10 bg-white rounded-lg shadow p-3 mb-4 border-2 border-green-200 flex justify-between items-center flex-wrap gap-2 ${shareMode ? 'hidden' : ''}">
-          <p class="text-sm text-gray-600">Đã sửa <span class="font-bold" id="agencyEditCount">0</span> mã — sửa xong các mục bên dưới rồi bấm cập nhật</p>
+          <p class="text-sm text-gray-600">Đã sửa <span class="font-bold" id="agencyEditCount">${Object.keys(agencyEditCart).length}</span> mã — sửa xong các mục bên dưới rồi bấm cập nhật</p>
           <div class="flex gap-2 flex-wrap">
             <button onclick="exportAgencyExcel()" class="bg-white border border-green-600 text-green-700 px-4 py-2 rounded-lg hover:bg-green-50 flex items-center gap-2">
               <i class="fas fa-file-excel"></i> Tải Excel
@@ -4366,7 +4390,7 @@
             <button onclick="openTemGia_()" class="bg-white border border-gray-700 text-gray-800 px-4 py-2 rounded-lg hover:bg-gray-50 flex items-center gap-2">
               <i class="fas fa-tag"></i> File in tem giá
             </button>
-            <button onclick="submitAgencyBatch()" id="agencyBatchBtn" class="bg-green-600 text-white px-6 py-2 rounded-lg hover:bg-green-700 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+            <button onclick="submitAgencyBatch()" id="agencyBatchBtn" class="bg-green-600 text-white px-6 py-2 rounded-lg hover:bg-green-700 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed" ${Object.keys(agencyEditCart).length ? '' : 'disabled'}>
               <i class="fas fa-check-circle"></i> Cập nhật hàng loạt
             </button>
           </div>
@@ -4797,6 +4821,18 @@
 
     // ===== Theo Đại Lý: sửa số lượng ở nhiều mục (canGoMau/dangSale/conHang/hetHang) rồi cập nhật 1 lần =====
     let agencyEditCart = {}; // key = sapCode, value = { sapCode, tenApp, kichThuoc, trangThaiHH, soLuong }
+    // Số mẫu sửa tay chưa bấm cập nhật: giữ trên máy 24 giờ (điện thoại tắt trang khi qua app khác thì vào lại vẫn còn)
+    const SUA_NHAP_KEY = 'sua_mau_nhap_v1';
+    function suaNhapLuu_() {
+      try {
+        if (!currentAgencyForView || !Object.keys(agencyEditCart).length) localStorage.removeItem(SUA_NHAP_KEY);
+        else localStorage.setItem(SUA_NHAP_KEY, JSON.stringify({ t: Date.now(), agency: currentAgencyForView, cart: agencyEditCart }));
+      } catch (e) {}
+    }
+    function suaNhapDoc_(agency) {
+      try { const n = JSON.parse(localStorage.getItem(SUA_NHAP_KEY) || 'null'); if (n && n.cart && Object.keys(n.cart).length && Date.now() - n.t < 24 * 3600e3 && (!agency || n.agency === agency)) return n; } catch (e) {}
+      return null;
+    }
 
     function markAgencyItemEdited(sapCode, tenApp, kichThuoc, trangThaiHH, value) {
       const qty = parseInt(value);
@@ -4805,6 +4841,7 @@
         return;
       }
       agencyEditCart[sapCode] = { sapCode, tenApp, kichThuoc, trangThaiHH, soLuong: qty };
+      suaNhapLuu_();
 
       const count = Object.keys(agencyEditCart).length;
       document.getElementById('agencyEditCount').textContent = count;
@@ -4825,7 +4862,7 @@
             if (!allStock[item.sapCode]) allStock[item.sapCode] = {};
             allStock[item.sapCode][currentAgencyForView] = item.soLuong;
           });
-          agencyEditCart = {};
+          agencyEditCart = {}; suaNhapLuu_();
           toast('Đã cập nhật ' + result.count + ' mã tại ' + currentAgencyForView);
           renderAgencyViewFromCache(); // vẽ lại từ cache — mã vừa sửa tự nhảy đúng nhóm (VD: gỡ hết mẫu -> chuyển sang "Hết mẫu")
         } else {
