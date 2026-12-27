@@ -14,6 +14,7 @@
   <script src="config.js"></script>
   <script src="vi-tri.js"></script>
   <script src="ghe-dai-ly.js"></script>
+  <script src="lich-ghe.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -190,16 +191,11 @@
 
     <!-- ===== TAB 1: DASHBOARD ===== -->
     <div id="dashboard" class="tab-content">
-      <div id="gheDashboard"></div>   <!-- lần ghé đại lý (ghe-dai-ly.js) -->
+      <div id="gheDashboard"></div>   <!-- lịch ghé đại lý (lich-ghe.js) -->
       <!-- VIỆC CẦN LÀM THEO ĐẠI LÝ: Sale thấy đại lý mình phụ trách, Quản lý thấy tất cả. Gộp mọi loại việc: CTY yêu cầu gỡ, cân nhắc gỡ, dán tem, việc triển khai/giấy tờ, đơn hỏi. -->
       <div id="pendingTasksSection" class="hidden bg-white rounded-lg shadow p-4 md:p-6 mb-6 border-2 border-teal-200">
         <h2 class="text-lg md:text-xl font-bold mb-1 flex items-center gap-2"><i class="fas fa-route text-teal-600"></i> Việc cần làm theo đại lý</h2>
         <p class="text-xs text-gray-500 mb-3">Đại lý cần xử lý gấp xếp trên cùng. Bấm vào loại việc để mở đúng mục tại đại lý đó.</p>
-        <!-- Bản đồ cửa hàng (vi-tri.js): để ngoài pendingTasksList cho khỏi bị xóa mỗi lần vẽ lại danh sách -->
-        <div id="viTriBanDo" class="hidden mb-3">
-          <div id="viTriBanDoKhung" class="relative z-0 rounded-lg border" style="height:320px; isolation:isolate"></div>
-          <p id="viTriBanDoGhiChu" class="text-xs text-gray-500 mt-1"></p>
-        </div>
         <div id="pendingTasksList"></div>
       </div>
 
@@ -2350,7 +2346,7 @@
     function renderPendingTasksNow_() {
       const sec = document.getElementById('pendingTasksSection'), box = document.getElementById('pendingTasksList');
       if (!sec || !box) return;
-      if (window.gheDaiLy && window.viTri) gheDaiLy.veDashboard();
+      if (window.lichGhe && window.gheDaiLy && window.viTri) lichGhe.ve();
       const isMgr = isManagerRole_(currentUserVaiTro);
       const scope = isMgr ? allAgencies : myAgencies;
       if (!currentUserVaiTro || !scope.length) { sec.classList.add('hidden'); return; }
@@ -2365,22 +2361,19 @@
       }).filter(r => r.thuHoi + r.goMau + r.tem + r.viec + r.donHoi > 0).sort((x, y) => y.score - x.score || x.ten.localeCompare(y.ten, 'vi'));
       sec.classList.remove('hidden');
       const vt = window.viTri || null;                       // vị trí cửa hàng (vi-tri.js), không có thì bỏ qua
-      if (vt) vt.capNhatBanDo(all, scope.map(a => a.tenDaiLy));
       if (!all.length) { box.innerHTML = '<p class="text-green-700 text-sm font-semibold">✔ Không còn việc nào cần làm. Tuyệt vời!</p>'; return; }
       const cntBy = k => all.filter(r => r[k] > 0).length, sumBy = k => all.reduce((s2, r) => s2 + r[k], 0);
       let rows = all.filter(r => ptFilter_ === 'all' || r[ptFilter_] > 0);
       const kw = normalizeVN(ptSearch_.trim());
       if (kw) rows = rows.filter(r => normalizeVN(r.ten).indexOf(kw) >= 0 || normalizeVN(r.ma).indexOf(kw) >= 0);
-      if (vt) rows = vt.xep(rows);
       const chip = (k, lb, on) => '<button type="button" data-f="' + k + '" onclick="setPtFilter_(this.dataset.f)" class="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ' + (on ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-gray-700') + '">' + lb + '</button>';
       const tongQuaHan = sumBy('quaHan');
       let html = '<div class="grid grid-cols-3 gap-2 mb-3 text-center"><div class="p-2 rounded-lg bg-teal-50 border border-teal-200"><p class="text-xl font-extrabold text-teal-700">' + all.length + '</p><p class="text-[11px] text-gray-600">đại lý có việc</p></div>' +
         '<div class="p-2 rounded-lg bg-gray-50 border"><p class="text-xl font-extrabold text-gray-700">' + (sumBy('thuHoi') + sumBy('goMau') + sumBy('tem') + sumBy('viec') + sumBy('donHoi')) + '</p><p class="text-[11px] text-gray-600">việc tổng cộng</p></div>' +
         '<div class="p-2 rounded-lg ' + (tongQuaHan ? 'bg-red-50 border border-red-200' : 'bg-gray-50 border') + '"><p class="text-xl font-extrabold ' + (tongQuaHan ? 'text-red-600' : 'text-gray-400') + '">' + tongQuaHan + '</p><p class="text-[11px] text-gray-600">việc quá hạn</p></div></div>';
       if (ptFilter_ === 'all' && !kw && all.length > 1) {
-        html += '<div class="mb-3 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-sm"><b>🚗 Nên ghé trước:</b> ' + all.slice(0, 3).map((r, i) => '<button type="button" data-ten="' + escHtml_(r.ten) + '" data-p="" onclick="openAgencyPanel_(this.dataset.ten, this.dataset.p)" class="underline font-semibold text-amber-900">' + (i + 1) + '. ' + escHtml_(r.ten) + '</button>').join(' &nbsp; ') + (vt ? vt.loTrinhHtml(all.slice(0, 3).map(r => r.ten)) : '') + '</div>';
+        html += '<div class="mb-3 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-sm"><b>🚗 Nên ghé trước:</b> ' + all.slice(0, 3).map((r, i) => '<button type="button" data-ten="' + escHtml_(r.ten) + '" data-p="" onclick="openAgencyPanel_(this.dataset.ten, this.dataset.p)" class="underline font-semibold text-amber-900">' + (i + 1) + '. ' + escHtml_(r.ten) + '</button>').join(' &nbsp; ') + '</div>';
       }
-      if (vt) html += vt.thanhHtml();
       html += '<div class="flex gap-1.5 overflow-x-auto pb-2 mb-2">' + chip('all', 'Tất cả (' + all.length + ')', ptFilter_ === 'all') + PT_TYPES_.map(t => chip(t.k, t.icon + ' ' + t.lb + ' (' + cntBy(t.k) + ')', ptFilter_ === t.k)).join('') + '</div>' +
         (all.length > 6 ? '<input id="ptSearch" type="text" value="' + escHtml_(ptSearch_) + '" oninput="debounce_(function(){ setPtSearch_(document.getElementById(\'ptSearch\').value); }, 250)" placeholder="Tìm đại lý..." class="w-full px-3 py-2 border rounded-lg text-sm mb-2">' : '');
       if (!rows.length) html += '<p class="text-gray-400 text-center py-4 text-sm">Không có đại lý nào khớp</p>';
@@ -2975,7 +2968,7 @@
       const nameNorm = normalizeVN(agencyName);
       const ag = allAgencies.find(a => a.tenDaiLy === agencyName);
       const maKH = ag && ag.ma ? String(ag.ma).trim() : '';
-      return allCongViecDL.filter(v => !/^\[DMS /.test(String(v.ten || '')))   // dòng nhật ký ghé đại lý (ghe-dai-ly.js), không phải việc
+      return allCongViecDL.filter(v => !/^\[DMS /.test(String(v.ten || '')))   // dòng lịch + nhật ký ghé đại lý (lich-ghe.js, ghe-dai-ly.js), không phải việc
         .filter(v => (maKH && String(v.maKH).trim() === maKH) || (!maKH && normalizeVN(v.daiLy) === nameNorm) || (!v.maKH && normalizeVN(v.daiLy) === nameNorm))
         .map(v => Object.assign({}, v, { done: v.trangThai === 'Đã xong' }))
         .sort((a, b) => (a.done - b.done) || (isQuaHan_(b) - isQuaHan_(a)) || String(a.han || '9999').localeCompare(String(b.han || '9999')) || String(b.ngayTao).localeCompare(String(a.ngayTao)));

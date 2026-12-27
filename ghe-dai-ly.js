@@ -105,7 +105,11 @@
         if (!ok) { hong(); return; }
         luuDong(g.ten, dong, function(ok2) {
           if (!ok2) { hong(); return; }
-          dangGui = false; ghi(null); veLai(); toast('Đã check-out, xong ' + td.xong + '/' + td.tong + ' việc');
+          dangGui = false; ghi(null);
+          // Đứng ngoài vị trí hoặc chưa xong việc nào thì lượt ghé trong lịch vẫn còn nợ
+          const tinh = g.dungViTri !== false && (!td.tong || td.xong > 0), toi = window.lichGhe ? lichGhe.lanToi(g.ten) : '';
+          if (tinh && window.lichGhe) lichGhe.daGhe(g.ten);
+          veLai(); toast(tinh ? 'Đã check-out, xong ' + td.xong + '/' + td.tong + ' việc' + (toi ? '. Lần tới: ' + toi : '') : 'Đã check-out nhưng chưa tính vào lịch: ' + (g.dungViTri === false ? 'ngoài vị trí' : 'chưa xong việc nào'));
         });
       });
     };
@@ -134,9 +138,8 @@
     return [...m.values()].filter(x => x.vao).sort((a, b) => b.vao.localeCompare(a.vao));
   }
   const ngoaiViTri = x => /^NGOÀI/.test(x.viTri || '') || /^NGOÀI/.test(x.viTriRa || '');
-  function dongNhatKy(x, hienDL) {
-    return '<div class="py-2 border-t text-sm"><p class="font-semibold">' + gioXem(x.vao) + (hienDL ? ' · ' + escHtml_(x.daiLy) : '') + '</p><p class="text-xs text-gray-600">' + escHtml_(x.nguoi) + ' · ' +
-      (x.ra ? escHtml_(x.phut) + ' · ' + escHtml_(x.viec) : '<span class="text-orange-700 font-semibold">chưa check-out</span>') + '</p>' +
+  function dongNhatKy(x) {
+    return '<div class="py-2 border-t text-sm"><p class="font-semibold">' + gioXem(x.vao) + '</p><p class="text-xs text-gray-600">' + (x.ra ? escHtml_(x.phut) + ' · ' + escHtml_(x.viec) : '<span class="text-orange-700 font-semibold">chưa check-out</span>') + '</p>' +
       '<p class="text-xs ' + (ngoaiViTri(x) ? 'text-red-600 font-semibold' : 'text-gray-500') + '">Vào: ' + escHtml_(x.viTri) + (x.ra ? '. Ra: ' + escHtml_(x.viTriRa) : '') + '</p>' +
       (x.ghiChu ? '<p class="text-xs text-gray-700">Ghi chú: ' + escHtml_(x.ghiChu) + '</p>' : '') + '</div>';
   }
@@ -148,12 +151,14 @@
       const truoc = nhatKy().filter(x => normalizeVN(x.daiLy) === normalizeVN(ten)).slice(0, 3);
       return dau + (g ? '<p class="text-sm mb-2">Bạn đang ghé <b>' + escHtml_(g.ten) + '</b> và chưa check-out.</p><button type="button" data-ten="' + escHtml_(g.ten) + '" onclick="openAgencyPanel_(this.dataset.ten, \'trienkhai\')" class="w-full px-4 py-3 rounded-lg border border-blue-600 text-blue-700 font-semibold">Về đại lý đang ghé</button>'
         : '<button type="button" onclick="gheDaiLy.vao()" class="w-full px-4 py-3 rounded-lg bg-blue-600 text-white font-semibold"><i class="fas fa-map-marker-alt"></i> Check-in tại đại lý này</button>') +
-        (truoc.length ? '<details class="mt-2"><summary class="text-sm font-semibold text-gray-700 py-1">Lần ghé gần nhất: ' + gioXem(truoc[0].vao) + '</summary>' + truoc.map(x => dongNhatKy(x, false)).join('') + '</details>' : '<p class="text-xs text-gray-500 mt-2">Chưa có lần ghé nào được ghi.</p>') + '</div>';
+        (truoc.length ? '<details class="mt-2"><summary class="text-sm font-semibold text-gray-700 py-1">Lần ghé gần nhất: ' + gioXem(truoc[0].vao) + '</summary>' + truoc.map(x => dongNhatKy(x)).join('') + '</details>' : '<p class="text-xs text-gray-500 mt-2">Chưa có lần ghé nào được ghi.</p>') + '</div>';
     }
     const td = tienDo(g), nhom = [];
     td.viec.forEach(function(v) { let n = nhom.find(x => x.ten === v.nhom); if (!n) nhom.push(n = { ten: v.nhom, panel: v.panel, viec: [] }); n.viec.push(v); });
+    const hen = window.lichGhe ? lichGhe.viecDaHen(ten) : '';
     return dau + '<div class="flex items-center justify-between gap-2"><p class="font-bold text-sm">Đang ghé từ ' + gioXem(gioGhi(g.luc)) + '</p><p class="text-sm font-bold ' + (td.xong === td.tong ? 'text-green-700' : 'text-blue-700') + '">' + td.xong + '/' + td.tong + ' việc xong</p></div>' +
       '<p class="text-xs mt-0.5 ' + (g.dungViTri === false ? 'text-red-600 font-semibold' : 'text-gray-500') + '">Vị trí lúc vào: ' + escHtml_(g.viTri) + (g.daLuu ? '' : ' · <span class="text-orange-700">chưa lưu lên hệ thống, sẽ lưu khi check-out</span>') + '</p>' +
+      (hen ? '<p class="text-sm mt-2 p-2 rounded-lg bg-blue-50">Đã hẹn: ' + escHtml_(hen) + '</p>' : '') +
       (nhom.length ? nhom.map(n => '<button type="button" data-p="' + n.panel + '" onclick="gheDaiLy.moViec(this.dataset.p)" class="w-full text-left mt-2 p-2 rounded-lg border bg-white"><span class="flex justify-between gap-2 text-sm font-semibold"><span>' + n.ten + '</span><span class="text-teal-700 whitespace-nowrap">' + n.viec.filter(v => v.xong).length + '/' + n.viec.length + ' <i class="fas fa-chevron-right"></i></span></span>' +
         n.viec.slice(0, 12).map(v => '<span class="block text-sm ' + (v.xong ? 'text-green-700 line-through' : 'text-gray-700') + '">' + (v.xong ? '✓ ' : '○ ') + escHtml_(v.ten) + '</span>').join('') + (n.viec.length > 12 ? '<span class="block text-xs text-gray-500">và ' + (n.viec.length - 12) + ' việc nữa</span>' : '') + '</button>').join('') +
         '<p class="text-xs text-gray-500 mt-1">Việc tự tick khi bạn làm xong ở đúng mục bên dưới.</p>' : '<p class="text-sm text-gray-600 mt-2">Đại lý này không có việc nào đang mở.</p>') +
@@ -161,26 +166,5 @@
       '<button type="button" onclick="gheDaiLy.ra()" ' + (dangGui ? 'disabled' : '') + ' class="w-full mt-1 px-4 py-3 rounded-lg bg-gray-900 text-white font-semibold disabled:opacity-50">' + (dangGui ? 'Đang lưu...' : 'Check-out') + '</button></div>';
   }
 
-  // ----- Dashboard: Sale thấy của mình, Quản lý thấy tất cả trong 7 ngày -----
-  function veDashboard() {
-    const box = document.getElementById('gheDashboard');
-    if (!box) return;
-    const g = doc(), quanLy = isManagerRole_(currentUserVaiTro);
-    const tu = gioGhi(Date.now() - 6 * 86400000).slice(0, 10), homNay = gioGhi(Date.now()).slice(0, 10);
-    const ds = nhatKy().filter(x => x.vao.slice(0, 10) >= tu && (quanLy || normalizeVN(x.nguoi) === normalizeVN(currentUserHoTen)));
-    if (!g && !ds.length) { box.innerHTML = ''; return; }
-    let html = '<div class="bg-white rounded-lg shadow p-4 mb-6 border-2 border-blue-200"><h2 class="text-lg font-bold">Ghé đại lý</h2>';
-    if (g) html += '<button type="button" data-ten="' + escHtml_(g.ten) + '" onclick="openAgencyPanel_(this.dataset.ten, \'trienkhai\')" class="w-full my-2 px-4 py-3 rounded-lg bg-blue-600 text-white font-semibold text-left">Đang ghé ' + escHtml_(g.ten) + ' từ ' + gioXem(gioGhi(g.luc)) + '. Mở checklist</button>';
-    html += '<p class="text-sm text-gray-600">Hôm nay ' + ds.filter(x => x.vao.slice(0, 10) === homNay).length + ' lần ghé, 7 ngày qua ' + ds.length + ' lần.</p>';
-    if (quanLy && ds.length) {
-      const theo = new Map();
-      ds.forEach(function(x) { const s = theo.get(x.nguoi) || { lan: 0, dl: new Set(), ngoai: 0, chuaRa: 0 }; s.lan++; s.dl.add(x.daiLy); if (ngoaiViTri(x)) s.ngoai++; if (!x.ra) s.chuaRa++; theo.set(x.nguoi, s); });
-      html += '<div class="overflow-x-auto mt-2"><table class="w-full text-sm"><thead><tr class="text-left text-gray-600"><th class="py-1 pr-2">Sale</th><th class="px-2">Lần ghé</th><th class="px-2">Đại lý</th><th class="px-2">Ngoài vị trí</th><th class="px-2">Chưa ra</th></tr></thead><tbody>' +
-        [...theo].sort((a, b) => b[1].lan - a[1].lan).map(([n, s]) => '<tr class="border-t"><td class="py-1.5 pr-2 font-semibold">' + escHtml_(n) + '</td><td class="px-2">' + s.lan + '</td><td class="px-2">' + s.dl.size + '</td><td class="px-2 ' + (s.ngoai ? 'text-red-600 font-bold' : '') + '">' + s.ngoai + '</td><td class="px-2">' + s.chuaRa + '</td></tr>').join('') + '</tbody></table></div>';
-    }
-    if (ds.length) html += '<details class="mt-2"' + (box.querySelector('details[open]') ? ' open' : '') + '><summary class="text-sm font-semibold text-blue-700 py-1">Xem từng lần ghé</summary>' + ds.slice(0, 50).map(x => dongNhatKy(x, true)).join('') + '</details>';
-    box.innerHTML = html + '</div>';
-  }
-
-  window.gheDaiLy = { vao, ra, datGhiChu, moViec, theHtml, veDashboard };
+  window.gheDaiLy = { vao, ra, datGhiChu, moViec, theHtml, nhatKy, dangGhe: doc };
 })();

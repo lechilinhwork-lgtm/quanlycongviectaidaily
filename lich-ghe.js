@@ -1,0 +1,221 @@
+// ===== LỊCH GHÉ ĐẠI LÝ THEO THÁNG =====
+// App xếp đại lý bạn phụ trách theo tuyến (APP_TUYEN trong config.js), mỗi tuyến 1 ngày, lặp lại trong tháng.
+// Lượt ghé chỉ được tính xong khi check-in đúng vị trí và làm xong ít nhất 1 việc (ghe-dai-ly.js), không tick tay được.
+// Trễ thì nằm đỏ trên cùng; dời phải ghi lý do, tối đa DOI_TOI_DA lần, mỗi lần không quá DOI_TRONG_NGAY ngày.
+//
+// Lưu trong sheet CongViecDaiLy, cột hạn = ngày ghé, tên việc: "[DMS lịch <số lần dời>] <việc cần làm>".
+// Cần vi-tri.js và ghe-dai-ly.js.
+(function() {
+  const RE_LICH = /^\[DMS lịch (\d+)\] ?(.*)$/;
+  const DOI_TOI_DA = 2, DOI_TRONG_NGAY = 7;
+  const BO_QUEN_NGAY = 14;         // quá số ngày này chưa ghé thì nhắc
+  const VIEC_CHINH = 3;            // số việc chính hiện ở mỗi lượt ghé
+  const GOM_TUYEN = 3;             // số đại lý mỗi ngày khi app tự gom (đại lý chưa có tuyến)
+  const NGHI_LE = ['01-01', '04-30', '05-01', '09-02'];
+  const NGAY_DI = { '1,3,5': 'Thứ 2, 4, 6', '1,2,3,4,5': 'Thứ 2 đến 6', '1,2,3,4,5,6': 'Thứ 2 đến 7' };
+  let nhap = null;                 // bản lịch đang xem trước, chưa lưu: { thang, ngayDi, soLan, dong: [{ ten, tuyen, ngay, viec }] }
+  let dangLuu = '';                // chữ tiến độ khi đang gửi
+  let dangDoi = '';                // id lượt ghé đang mở ô dời ngày
+  let moThang = false;
+
+  const hai = n => ('0' + n).slice(-2);
+  const ngayChu = d => d.getFullYear() + '-' + hai(d.getMonth() + 1) + '-' + hai(d.getDate());
+  const thangChu = d => ngayChu(d).slice(0, 7);
+  const THU = ['CN', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+  const ngayXem = s => { const p = s.split('-'); return THU[new Date(+p[0], p[1] - 1, +p[2]).getDay()] + ' ' + p[2] + '/' + p[1]; };
+  const cungTen = (a, b) => normalizeVN(a).trim() === normalizeVN(b).trim();
+
+  function lichTatCa() {
+    const cuaToi = new Set(myAgencies.map(a => normalizeVN(a.tenDaiLy).trim()));
+    return allCongViecDL.map(function(v) {
+      const k = RE_LICH.exec(String(v.ten || ''));
+      return k && v.han && cuaToi.has(normalizeVN(v.daiLy).trim()) ? { id: v.id, ten: v.daiLy, ngay: String(v.han).slice(0, 10), doi: +k[1], viec: k[2], xong: v.trangThai === 'Đã xong' } : null;
+    }).filter(Boolean).sort((a, b) => a.ngay.localeCompare(b.ngay));
+  }
+
+  // ----- Tự lên lịch -----
+  function ngayDiDuoc(thang, ngayDi) {
+    const p = thang.split('-'), ds = [], homNay = todayStr_(), thu = ngayDi.split(',').map(Number);
+    for (let d = new Date(+p[0], p[1] - 1, 1); thangChu(d) === thang; d.setDate(d.getDate() + 1)) {
+      const n = ngayChu(d);
+      if (n >= homNay && thu.indexOf(d.getDay()) >= 0 && NGHI_LE.indexOf(n.slice(5)) < 0) ds.push(n);
+    }
+    return ds;
+  }
+  // Tuyến khai trong config.js đi trước; đại lý còn lại gom theo khoảng cách
+  function chiaTuyen(dsTen) {
+    const maCua = t => { const a = myAgencies.find(x => x.tenDaiLy === t); return a && a.ma ? String(a.ma).trim() : ''; };
+    const tuyen = (window.APP_TUYEN || []).map(t => ({ ten: t.ten, dl: dsTen.filter(x => t.ma.indexOf(maCua(x)) >= 0) })).filter(t => t.dl.length);
+    let con = dsTen.filter(x => !tuyen.some(t => t.dl.indexOf(x) >= 0));
+    while (con.length) {
+      const dau = con.shift(), goc = viTri.ganNhat(dau, null);
+      const xa = t => { const g = goc && viTri.ganNhat(t, goc.ch); return g ? g.km : Infinity; };
+      const cung = con.map(t => ({ t: t, km: xa(t) })).sort((a, b) => (a.km === b.km ? 0 : a.km - b.km)).slice(0, GOM_TUYEN - 1).map(x => x.t);
+      tuyen.push({ ten: 'chưa xếp tuyến', dl: [dau].concat(cung) });
+      con = con.filter(t => cung.indexOf(t) < 0);
+    }
+    return tuyen;
+  }
+  function soLanDaCo(ten, thang) { return lichTatCa().filter(l => cungTen(l.ten, ten) && l.ngay.slice(0, 7) === thang).length; }
+  function tuXep(thang, ngayDi, soLan) {
+    const ngay = ngayDiDuoc(thang, ngayDi), dong = [];
+    for (let lan = 1; lan <= soLan; lan++) {
+      const phan = ngay.slice(Math.floor(ngay.length * (lan - 1) / soLan), Math.floor(ngay.length * lan / soLan));
+      const tuyen = chiaTuyen(myAgencies.map(a => a.tenDaiLy).filter(t => soLanDaCo(t, thang) < lan));
+      // Nhiều tuyến hơn số ngày thì có ngày đi 2 tuyến
+      if (phan.length) tuyen.forEach((t, i) => t.dl.forEach(x => dong.push({ ten: x, tuyen: t.ten, ngay: phan[Math.floor(i * phan.length / tuyen.length)], viec: '' })));
+    }
+    return dong.sort((a, b) => a.ngay.localeCompare(b.ngay));
+  }
+  function thangChon() { const d = new Date(), sau = new Date(d.getFullYear(), d.getMonth() + 1, 1); return [thangChu(d), thangChu(sau)]; }
+  function lenLich() {
+    const t = thangChon();
+    nhap = { thang: ngayDiDuoc(t[0], '1,3,5').length > 4 ? t[0] : t[1], ngayDi: '1,3,5', soLan: 2 };   // cuối tháng thì lên lịch tháng sau
+    nhap.dong = tuXep(nhap.thang, nhap.ngayDi, nhap.soLan);
+    ve(true);
+  }
+  function doiCach(khoa, v) { nhap[khoa] = khoa === 'soLan' ? +v : v; nhap.dong = tuXep(nhap.thang, nhap.ngayDi, nhap.soLan); ve(true); }
+  function suaDong(i, khoa, v) { if (khoa === 'ngay' && !v) return; nhap.dong[i][khoa] = v; }
+  function boDong(i) { nhap.dong.splice(i, 1); ve(true); }
+  function huyNhap() { nhap = null; ve(true); }
+
+  function luuLich() {
+    if (dangLuu || !nhap.dong.length) return;
+    const tong = nhap.dong.length;
+    const tiep = function() {
+      if (!nhap.dong.length) { dangLuu = ''; nhap = null; moThang = true; ve(true); toast('Đã lưu lịch ' + tong + ' lượt ghé'); return; }
+      dangLuu = 'Đang lưu ' + (tong - nhap.dong.length + 1) + '/' + tong + '...'; ve(true);
+      const d = nhap.dong[0];
+      them(d.ten, 0, d.viec, d.ngay, function(ok) {
+        if (!ok) { dangLuu = ''; ve(true); toast('Mới lưu ' + (tong - nhap.dong.length) + '/' + tong + '. Bấm Lưu lịch lại để lưu tiếp'); return; }
+        nhap.dong.shift(); tiep();
+      });
+    };
+    tiep();
+  }
+  function them(ten, doi, viec, ngay, xong) {
+    const ag = allAgencies.find(a => cungTen(a.tenDaiLy, ten));
+    callServer('addCongViecDaiLy', [ag && ag.ma ? String(ag.ma).trim() : '', ten, ('[DMS lịch ' + doi + '] ' + (viec || '').trim()).slice(0, 200), ngay, ''], function(r) {
+      const ok = !!(r && r.success && r.item);
+      if (ok) allCongViecDL.push(r.item);
+      xong(ok);
+    });
+  }
+
+  // ----- Dời ngày -----
+  function hanDoi() { const d = new Date(); d.setDate(d.getDate() + DOI_TRONG_NGAY); return ngayChu(d); }
+  function moDoi(id) { dangDoi = dangDoi === id ? '' : id; ve(true); }
+  function doiNgay() {
+    const l = lichTatCa().find(x => x.id === dangDoi), ngay = document.getElementById('lichNgayMoi').value, lyDo = document.getElementById('lichLyDo').value.trim();
+    if (!l || dangLuu || l.doi >= DOI_TOI_DA) return;
+    if (!ngay || ngay < todayStr_() || ngay > hanDoi() || ngay === l.ngay) { toast('Chọn ngày mới trong ' + DOI_TRONG_NGAY + ' ngày tới'); return; }
+    if (lyDo.length < 5) { toast('Ghi lý do dời ngày'); return; }
+    dangLuu = 'Đang dời...'; ve(true);
+    const viec = l.viec.replace(/ ?\(Dời: .*\)$/, '');
+    // Thêm lượt mới trước rồi mới xoá lượt cũ: lỡ mất mạng giữa chừng thì không mất lịch
+    them(l.ten, l.doi + 1, viec + ' (Dời: ' + lyDo + ')', ngay, function(ok) {
+      if (!ok) { dangLuu = ''; ve(true); toast('Chưa dời được, thử lại khi có mạng'); return; }
+      callServer('xoaCongViecDaiLy', [l.id], function(r) {
+        dangLuu = ''; dangDoi = '';
+        if (r && r.success) { allCongViecDL = allCongViecDL.filter(x => x.id !== l.id); toast('Đã dời sang ' + ngayXem(ngay)); }
+        else toast('Đã thêm ngày mới nhưng chưa xoá được lượt cũ');
+        ve(true);
+      });
+    });
+  }
+
+  // Gọi từ ghe-dai-ly.js khi lần ghé đủ điều kiện tính: đóng lượt ghé sớm nhất còn mở của đại lý này
+  function daGhe(ten) {
+    const l = lichTatCa().find(x => !x.xong && cungTen(x.ten, ten));
+    if (!l) return;
+    callServer('setCongViecDaiLyTrangThai', [l.id, 'Đã xong'], function(r) {
+      const v = allCongViecDL.find(x => x.id === l.id);
+      if (r && r.success && v) { v.trangThai = 'Đã xong'; ve(); }
+    });
+  }
+  function viecDaHen(ten) { const l = lichTatCa().find(x => !x.xong && cungTen(x.ten, ten)); return l ? l.viec : ''; }
+
+  // Lượt sau lượt vừa ghé (lượt mở sớm nhất là lượt daGhe sẽ đóng)
+  function lanToi(ten) { const l = lichTatCa().filter(x => !x.xong && cungTen(x.ten, ten))[1]; return l ? ngayXem(l.ngay) : ''; }
+
+  // ----- Nhắc trên điện thoại: file .ics, mỗi ngày có lịch là 1 sự kiện 8:00 kèm chuông -----
+  function taiNhac() {
+    const theoNgay = new Map();
+    lichTatCa().filter(l => !l.xong && l.ngay >= todayStr_()).forEach(l => theoNgay.set(l.ngay, (theoNgay.get(l.ngay) || []).concat(l.ten)));
+    if (!theoNgay.size) { toast('Chưa có lượt ghé nào sắp tới'); return; }
+    const thoat = t => t.replace(/([\\;,])/g, '\\$1').replace(/\n/g, '\\n');
+    const may = new TextEncoder();
+    // Chuẩn .ics: mỗi dòng tối đa 75 byte, phần dư xuống dòng và thụt 1 dấu cách
+    const gap = function(d) { let ra = '', n = 0; for (const c of d) { const b = may.encode(c).length; if (n + b > 74) { ra += '\r\n '; n = 1; } ra += c; n += b; } return ra; };
+    const utc = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    const dong = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Lich ghe dai ly//VI', 'CALSCALE:GREGORIAN'];
+    theoNgay.forEach(function(ten, ngay) {
+      const luc = new Date(ngay + 'T08:00:00+07:00');
+      dong.push('BEGIN:VEVENT', 'UID:ghe-dai-ly-' + ngay + '@gachngoikeodongtam.com', 'DTSTAMP:' + utc(new Date()), 'DTSTART:' + utc(luc), 'DTEND:' + utc(new Date(+luc + 1800000)),
+        'SUMMARY:' + thoat('Ghé ' + ten.length + ' đại lý hôm nay'), 'DESCRIPTION:' + thoat(ten.join('\n')), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + thoat('Đi ghé đại lý'), 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
+    });
+    dong.push('END:VCALENDAR');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([dong.map(gap).join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' }));
+    a.download = 'lich-ghe-dai-ly.ics';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  // ----- Hiển thị -----
+  // Tối đa VIEC_CHINH việc: công ty yêu cầu gỡ, việc quá hạn, đơn hỏi treo, dán tem, rồi việc còn lại
+  function viecChinh(ten) {
+    const g = computeAgencyGroups(ten), viec = g.viecRieng.concat(g.trienKhai).filter(t => !t.done), don = g.donHoi.filter(d => d.trangThai !== 'Đã chốt' && d.trangThai !== 'Không chốt').length;
+    return [].concat(g.thuHoiCty.length ? 'Gỡ ' + g.thuHoiCty.length + ' mã CTY yêu cầu' : [], viec.filter(isQuaHan_).map(t => t.ten + ' (quá hạn)'), don ? 'Xử lý ' + don + ' đơn hỏi' : [],
+      g.temCanThay.length ? 'Dán ' + g.temCanThay.length + ' tem' : [], viec.filter(t => !isQuaHan_(t)).map(t => t.ten)).slice(0, VIEC_CHINH);
+  }
+  const NUT = 'px-3 py-2 rounded-lg border text-sm font-semibold ';
+  function dongLich(l, homNay) {
+    const tre = !l.xong && l.ngay < homNay;
+    const soNgay = tre ? Math.round((new Date(homNay) - new Date(l.ngay)) / 86400000) : 0;
+    return '<div class="py-2.5 border-t"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><p class="text-sm font-semibold ' + (l.xong ? 'text-green-700' : '') + '">' + (l.xong ? '✓ ' : '') + escHtml_(l.ten) + '</p>' +
+      '<p class="text-xs ' + (tre ? 'text-red-600 font-semibold' : 'text-gray-600') + '">' + ngayXem(l.ngay) + (tre ? ' · trễ ' + soNgay + ' ngày' : '') + (l.doi ? ' · đã dời ' + l.doi + ' lần' + (l.doi >= DOI_TOI_DA ? ', không dời được nữa' : '') : '') + '</p>' +
+      (l.xong ? '' : viecChinh(l.ten).map(v => '<p class="text-xs text-gray-600">○ ' + escHtml_(v) + '</p>').join('')) + (l.viec ? '<p class="text-xs text-gray-800">' + escHtml_(l.viec) + '</p>' : '') + '</div>' +
+      (l.xong ? '' : '<div class="flex gap-1.5 flex-shrink-0">' + (l.doi < DOI_TOI_DA ? '<button type="button" data-id="' + escHtml_(l.id) + '" onclick="lichGhe.moDoi(this.dataset.id)" class="' + NUT + 'bg-white text-gray-700">Dời</button>' : '') + '<button type="button" data-ten="' + escHtml_(l.ten) + '" onclick="openAgencyPanel_(this.dataset.ten, \'trienkhai\')" class="' + NUT + 'bg-blue-600 text-white border-blue-600">Mở</button></div>') + '</div>' +
+      (dangDoi === l.id ? '<div class="mt-2 p-2 rounded-lg bg-gray-50 border"><label class="block text-xs text-gray-600">Ngày mới<input type="date" id="lichNgayMoi" min="' + homNay + '" max="' + hanDoi() + '" class="w-full mt-0.5 px-2 py-2 border rounded-lg text-sm bg-white"></label><input type="text" id="lichLyDo" maxlength="60" placeholder="Lý do dời (bắt buộc)" class="w-full my-2 px-3 py-2 border rounded-lg text-sm"><button type="button" onclick="lichGhe.doiNgay()" ' + (dangLuu ? 'disabled' : '') + ' class="' + NUT + 'w-full bg-gray-900 text-white disabled:opacity-50">' + (dangLuu || 'Dời ngày') + '</button></div>' : '') + '</div>';
+  }
+  function nhapHtml() {
+    const chon = (khoa, ds) => '<select onchange="lichGhe.doiCach(\'' + khoa + '\', this.value)" ' + (dangLuu ? 'disabled' : '') + ' class="w-full mt-0.5 px-2 py-2 border rounded-lg text-sm bg-white">' + ds.map(x => '<option value="' + x[0] + '"' + (String(nhap[khoa]) === String(x[0]) ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>';
+    let html = '<div class="grid grid-cols-3 gap-2 my-3 text-xs text-gray-600"><label>Tháng' + chon('thang', thangChon().map(t => [t, t.slice(5) + '/' + t.slice(0, 4)])) + '</label><label>Ngày đi' + chon('ngayDi', Object.entries(NGAY_DI)) + '</label><label>Mỗi đại lý' + chon('soLan', [[1, '1 lần'], [2, '2 lần'], [4, '4 lần']]) + '</label></div>';
+    if (!nhap.dong.length) html += '<p class="text-sm text-gray-600 py-2">Tháng này các đại lý đã có đủ lịch.</p>';
+    let truoc = '';
+    nhap.dong.forEach(function(d, i) {
+      if (d.ngay !== truoc) { html += '<p class="text-sm font-bold mt-3">' + ngayXem(d.ngay) + ' · ' + escHtml_(d.tuyen) + '</p>'; truoc = d.ngay; }
+      html += '<div class="py-2 border-t"><div class="flex items-start justify-between gap-2"><p class="text-sm font-semibold min-w-0">' + escHtml_(d.ten) + '</p><button type="button" onclick="lichGhe.boDong(' + i + ')" ' + (dangLuu ? 'disabled' : '') + ' class="text-xs text-gray-500 underline px-2 py-1">Bỏ</button></div>' +
+        '<div class="flex gap-2 mt-1"><input type="date" aria-label="Ngày ghé" value="' + d.ngay + '" min="' + todayStr_() + '" onchange="lichGhe.suaDong(' + i + ', \'ngay\', this.value)" class="px-2 py-1.5 border rounded-lg text-sm"><input type="text" maxlength="100" value="' + escHtml_(d.viec) + '" oninput="lichGhe.suaDong(' + i + ', \'viec\', this.value)" placeholder="Việc thêm (nếu có)" class="flex-1 min-w-0 px-2 py-1.5 border rounded-lg text-sm"></div></div>';
+    });
+    return html + '<div class="flex gap-2 mt-3"><button type="button" onclick="lichGhe.huyNhap()" ' + (dangLuu ? 'disabled' : '') + ' class="' + NUT + 'bg-white text-gray-700">Huỷ</button>' + (nhap.dong.length ? '<button type="button" onclick="lichGhe.luuLich()" ' + (dangLuu ? 'disabled' : '') + ' class="' + NUT + 'flex-1 bg-blue-600 text-white border-blue-600 disabled:opacity-50">' + (dangLuu || 'Lưu lịch ' + nhap.dong.length + ' lượt ghé') + '</button>' : '') + '</div>';
+  }
+
+  // batBuoc = false: dữ liệu mới về trong lúc đang gõ thì không vẽ lại, khỏi mất chữ
+  function ve(batBuoc) {
+    const box = document.getElementById('gheDashboard');
+    if (!box) return;
+    if (!batBuoc && box.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
+    if (!myAgencies.length) { box.innerHTML = ''; return; }
+    const homNay = todayStr_(), thang = homNay.slice(0, 7), lich = lichTatCa(), ghe = gheDaiLy.nhatKy().filter(x => myAgencies.some(a => cungTen(a.tenDaiLy, x.daiLy)));
+    const tinh = ghe.filter(x => !/^NGOÀI/.test(x.viTri || ''));
+    const denHan = lich.filter(l => l.ngay.slice(0, 7) === thang && (l.ngay <= homNay || l.xong)), daXong = denHan.filter(l => l.xong).length;
+    const cachNgay = s => Math.round((new Date(homNay) - new Date(s.slice(0, 10))) / 86400000);
+    const boQuen = myAgencies.filter(function(a) { const x = tinh.find(y => cungTen(y.daiLy, a.tenDaiLy)); return !x || cachNgay(x.vao) > BO_QUEN_NGAY; }).length;
+    const tre = lich.filter(l => !l.xong && l.ngay < homNay), nay = lich.filter(l => l.ngay === homNay), dangGhe = gheDaiLy.dangGhe();
+    let html = '<div class="bg-white rounded-lg shadow p-4 mb-6 border-2 border-blue-200"><h2 class="text-lg font-bold">Lịch ghé đại lý</h2>' +
+      '<p class="text-sm text-gray-700">Tháng ' + (+thang.slice(5)) + ': đã ghé <b>' + daXong + '/' + denHan.length + '</b> lượt đến hạn. ' + (boQuen ? '<b class="text-red-600">' + boQuen + ' đại lý quá ' + BO_QUEN_NGAY + ' ngày chưa ghé.</b>' : 'Đại lý nào cũng được ghé trong ' + BO_QUEN_NGAY + ' ngày qua.') + '</p>' +
+      '<div class="h-2 bg-gray-200 rounded-full my-2 overflow-hidden"><div class="h-2 bg-blue-600" style="width:' + (denHan.length ? Math.round(daXong / denHan.length * 100) : 0) + '%"></div></div>';
+    if (dangGhe) html += '<button type="button" data-ten="' + escHtml_(dangGhe.ten) + '" onclick="openAgencyPanel_(this.dataset.ten, \'trienkhai\')" class="w-full my-2 px-4 py-3 rounded-lg bg-blue-600 text-white font-semibold text-left">Đang ghé ' + escHtml_(dangGhe.ten) + '. Mở checklist</button>';
+    if (nhap) { box.innerHTML = html + nhapHtml() + '</div>'; return; }
+    if (tre.length) html += '<p class="text-sm font-bold text-red-600 mt-3">Trễ, đi trước (' + tre.length + ')</p>' + tre.map(l => dongLich(l, homNay)).join('');
+    html += '<p class="text-sm font-bold mt-3">Hôm nay</p>' + (nay.length ? nay.map(l => dongLich(l, homNay)).join('') : '<p class="text-sm text-gray-600 py-1">' + (lich.length ? 'Không có lượt ghé nào.' : 'Chưa có lịch. Bấm nút bên dưới để app tự chia ngày.') + '</p>');
+    const con = lich.filter(l => (l.ngay > homNay) || (l.xong && l.ngay < homNay && l.ngay.slice(0, 7) === thang));
+    if (con.length) html += '<details class="mt-3" ontoggle="lichGhe.nhoMo(this.open)"' + (moThang ? ' open' : '') + '><summary class="text-sm font-semibold text-blue-700 py-1">Cả tháng (' + con.length + ')</summary>' + con.map(l => dongLich(l, homNay)).join('') + '</details>';
+    box.innerHTML = html + '<button type="button" onclick="lichGhe.lenLich()" class="' + NUT + 'w-full mt-3 ' + (lich.some(l => !l.xong) ? 'bg-white text-blue-700 border-blue-600' : 'bg-blue-600 text-white border-blue-600') + '">Lên lịch tháng</button>' + (lich.some(l => !l.xong && l.ngay >= homNay) ? '<button type="button" onclick="lichGhe.taiNhac()" class="' + NUT + 'w-full mt-2 bg-white text-gray-700">Tải nhắc 8:00 vào lịch điện thoại</button>' : '') + '</div>';
+  }
+  function nhoMo(v) { moThang = v; }
+
+  window.lichGhe = { ve, lenLich, doiCach, suaDong, boDong, huyNhap, luuLich, moDoi, doiNgay, daGhe, viecDaHen, lanToi, taiNhac, nhoMo };
+})();
