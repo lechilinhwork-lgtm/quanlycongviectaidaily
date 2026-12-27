@@ -233,7 +233,7 @@
     document.getElementById('viTriBanDoGhiChu').textContent = 'Đỏ: gấp hoặc quá hạn. Vàng: còn việc. Xanh lá: hết việc.' + (toaDo ? ' Xanh dương: bạn.' : '') + (thieu ? ' ' + thieu + ' đại lý chưa có vị trí nên không hiện.' : '');
   }
 
-  window.viTri = { theHtml, xemKhoangCach, ghiToaDo, copyToaDo, thanhHtml, datSapXep, xep, dongHtml, loTrinhHtml, batTatBanDo, capNhatBanDo };
+  window.viTri = { dinhVi, ganNhat, kmChu, theHtml, xemKhoangCach, ghiToaDo, copyToaDo, thanhHtml, datSapXep, xep, dongHtml, loTrinhHtml, batTatBanDo, capNhatBanDo };
 
   document.addEventListener('DOMContentLoaded', function() {
     if (!window.APP_DAI_LY_URL) return;

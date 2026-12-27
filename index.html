@@ -13,6 +13,7 @@
 
   <script src="config.js"></script>
   <script src="vi-tri.js"></script>
+  <script src="ghe-dai-ly.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -189,6 +190,7 @@
 
     <!-- ===== TAB 1: DASHBOARD ===== -->
     <div id="dashboard" class="tab-content">
+      <div id="gheDashboard"></div>   <!-- lần ghé đại lý (ghe-dai-ly.js) -->
       <!-- VIỆC CẦN LÀM THEO ĐẠI LÝ: Sale thấy đại lý mình phụ trách, Quản lý thấy tất cả. Gộp mọi loại việc: CTY yêu cầu gỡ, cân nhắc gỡ, dán tem, việc triển khai/giấy tờ, đơn hỏi. -->
       <div id="pendingTasksSection" class="hidden bg-white rounded-lg shadow p-4 md:p-6 mb-6 border-2 border-teal-200">
         <h2 class="text-lg md:text-xl font-bold mb-1 flex items-center gap-2"><i class="fas fa-route text-teal-600"></i> Việc cần làm theo đại lý</h2>
@@ -2348,6 +2350,7 @@
     function renderPendingTasksNow_() {
       const sec = document.getElementById('pendingTasksSection'), box = document.getElementById('pendingTasksList');
       if (!sec || !box) return;
+      if (window.gheDaiLy && window.viTri) gheDaiLy.veDashboard();
       const isMgr = isManagerRole_(currentUserVaiTro);
       const scope = isMgr ? allAgencies : myAgencies;
       if (!currentUserVaiTro || !scope.length) { sec.classList.add('hidden'); return; }
@@ -2972,7 +2975,8 @@
       const nameNorm = normalizeVN(agencyName);
       const ag = allAgencies.find(a => a.tenDaiLy === agencyName);
       const maKH = ag && ag.ma ? String(ag.ma).trim() : '';
-      return allCongViecDL.filter(v => (maKH && String(v.maKH).trim() === maKH) || (!maKH && normalizeVN(v.daiLy) === nameNorm) || (!v.maKH && normalizeVN(v.daiLy) === nameNorm))
+      return allCongViecDL.filter(v => !/^\[DMS /.test(String(v.ten || '')))   // dòng nhật ký ghé đại lý (ghe-dai-ly.js), không phải việc
+        .filter(v => (maKH && String(v.maKH).trim() === maKH) || (!maKH && normalizeVN(v.daiLy) === nameNorm) || (!v.maKH && normalizeVN(v.daiLy) === nameNorm))
         .map(v => Object.assign({}, v, { done: v.trangThai === 'Đã xong' }))
         .sort((a, b) => (a.done - b.done) || (isQuaHan_(b) - isQuaHan_(a)) || String(a.han || '9999').localeCompare(String(b.han || '9999')) || String(b.ngayTao).localeCompare(String(a.ngayTao)));
     }
@@ -4388,6 +4392,7 @@
     function renderAgencyView(groups) {
       let html = '';
       if (window.viTri && !shareMode) html += viTri.theHtml(currentAgencyForView);
+      if (window.gheDaiLy && window.viTri && !shareMode) html += gheDaiLy.theHtml(currentAgencyForView);
       html += shareToolbarHtml_();
       // Khi đang chọn mẫu để chia sẻ: ẩn thanh cập nhật (vẫn giữ trong trang để các hàm cập nhật
       // không gặp phần tử bị thiếu) và hiện thanh chia sẻ ở vị trí đó.
