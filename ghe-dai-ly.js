@@ -25,26 +25,33 @@
   function ghi(g) { try { if (g) localStorage.setItem(KHOA, JSON.stringify(g)); else localStorage.removeItem(KHOA); } catch (e) {} }
 
   // Việc đang mở, mỗi việc 1 khoá riêng để biết việc nào đã xong kể từ lúc check-in
-  function viecDangMo(ten) {
-    const g = computeAgencyGroups(ten), ds = [];
-    const them = (nhom, panel, khoa, lb) => ds.push({ nhom: nhom, panel: panel, khoa: nhom + ':' + khoa, ten: lb });
-    g.thuHoiCty.forEach(i => them('CTY yêu cầu gỡ', 'thuhoi', i.sapCode, i.tenApp || i.sapCode));
-    g.temCanThay.forEach(t => them('Dán/thay tem', 'tem', t._row, t.tenApp || t.sapCode));
-    g.viecRieng.concat(g.trienKhai).filter(t => !t.done).forEach(t => them('Việc cần làm', 'trienkhai', t.id || t.ma, t.ten));
-    g.donHoi.filter(d => d.trangThai !== 'Đã chốt' && d.trangThai !== 'Không chốt').forEach(d => them('Đơn hỏi', '__donhoi', d._row, d.tenApp || d.sapCode));
+  // cot = các cột tồn kho của cửa hàng đang ghé; việc chung theo mã khách hàng chỉ tính 1 lần
+  function viecDangMo(cot) {
+    const ds = [], daCo = new Set();
+    cot.forEach(function(ten) {
+      const g = computeAgencyGroups(ten);
+      const them = function(nhom, panel, khoa, lb) { khoa = nhom + ':' + khoa; if (!daCo.has(khoa)) { daCo.add(khoa); ds.push({ nhom: nhom, panel: panel, khoa: khoa, ten: lb, cot: ten }); } };
+      g.thuHoiCty.forEach(i => them('CTY yêu cầu gỡ', 'thuhoi', ten + ':' + i.sapCode, i.tenApp || i.sapCode));
+      g.temCanThay.forEach(t => them('Dán/thay tem', 'tem', t._row, t.tenApp || t.sapCode));
+      g.viecRieng.concat(g.trienKhai).filter(t => !t.done).forEach(t => them('Việc cần làm', 'trienkhai', t.id || t.ma, t.ten));
+      g.donHoi.filter(d => d.trangThai !== 'Đã chốt' && d.trangThai !== 'Không chốt').forEach(d => them('Đơn hỏi', '__donhoi', d._row, d.tenApp || d.sapCode));
+    });
     return ds;
   }
   function tienDo(g) {
-    const con = new Set(viecDangMo(g.ten).map(v => v.khoa));
+    const con = new Set(viecDangMo(g.cot).map(v => v.khoa));
     const viec = g.viec.map(v => Object.assign({}, v, { xong: !con.has(v.khoa) }));
     return { viec: viec, xong: viec.filter(v => v.xong).length, tong: viec.length };
   }
 
+  // So với mọi cửa hàng của đại lý: đứng ở cửa hàng nào cũng tính. cot = các cột có mẫu trưng ở cửa hàng đó.
   function viTriSoVoi(ten, p) {
-    const gan = viTri.ganNhat(ten, p);
-    if (!gan) return { ok: null, chu: 'cửa hàng chưa có toạ độ' };
-    const nguong = (gan.ch.ganDung ? BAN_KINH_UOC_LUONG : BAN_KINH) + Math.min(p.saiSo, 100) / 1000;
-    return { ok: gan.km <= nguong, km: gan.km, chu: (gan.km <= nguong ? 'đúng vị trí' : 'NGOÀI VỊ TRÍ') + ', cách ' + viTri.kmChu(gan.km) };
+    const cac = viTri.cotCua(ten), coChung = ds => cac.filter(t => t === ten || viTri.cuaHangCua(t).some(c => ds.indexOf(c) >= 0));
+    const gan = cac.map(t => viTri.ganNhat(t, p)).filter(Boolean).sort((a, b) => a.km - b.km)[0];
+    if (!gan) return { ok: null, chu: 'cửa hàng chưa có toạ độ', cot: cac };
+    const nguong = (gan.ch.ganDung ? BAN_KINH_UOC_LUONG : BAN_KINH) + Math.min(p.saiSo, 100) / 1000, ok = gan.km <= nguong;
+    return { ok: ok, km: gan.km, chu: (ok ? 'đúng vị trí' : 'NGOÀI VỊ TRÍ') + ', cách ' + viTri.kmChu(gan.km),
+      cot: ok ? cac.filter(t => viTri.cuaHangCua(t).indexOf(gan.ch) >= 0) : coChung(viTri.cuaHangCua(ten)) };
   }
 
   function luuDong(ten, noiDung, xong) {
@@ -71,7 +78,7 @@
       dangGui = false;
       const v = viTriSoVoi(ten, p);
       if (v.ok === false && !confirm('Bạn đang cách cửa hàng gần nhất của đại lý này ' + viTri.kmChu(v.km) + '.\n\nVẫn check-in? Lần ghé sẽ được ghi là NGOÀI VỊ TRÍ.')) return;
-      const luc = Date.now(), g = { id: luc.toString(36).slice(-5), nguoi: currentUserHoTen, ten: ten, luc: luc, viTri: v.chu, dungViTri: v.ok, viec: viecDangMo(ten), ghiChu: '', daLuu: false };
+      const luc = Date.now(), g = { id: luc.toString(36).slice(-5), nguoi: currentUserHoTen, ten: ten, cot: v.cot, luc: luc, viTri: v.chu, dungViTri: v.ok, viec: viecDangMo(v.cot), ghiChu: '', daLuu: false };
       g.dong = '[DMS vào ' + g.id + '] ' + gioGhi(luc) + ' · ' + v.chu + ' · ' + p.lat.toFixed(5) + ',' + p.lng.toFixed(5);
       ghi(g); veLai();
       luuVao(g, function(ok) { toast(ok ? 'Đã check-in' : 'Đã check-in trên máy, chưa lưu lên hệ thống'); veLai(); });
@@ -107,17 +114,17 @@
           if (!ok2) { hong(); return; }
           dangGui = false; ghi(null);
           // Đứng ngoài vị trí hoặc chưa xong việc nào thì lượt ghé trong lịch vẫn còn nợ
-          const tinh = g.dungViTri !== false && (!td.tong || td.xong > 0), toi = window.lichGhe ? lichGhe.lanToi(g.ten) : '';
-          if (tinh && window.lichGhe) lichGhe.daGhe(g.ten);
-          veLai(); toast(tinh ? 'Đã check-out, xong ' + td.xong + '/' + td.tong + ' việc' + (toi ? '. Lần tới: ' + toi : '') : 'Đã check-out nhưng chưa tính vào lịch: ' + (g.dungViTri === false ? 'ngoài vị trí' : 'chưa xong việc nào'));
+          const tinh = g.dungViTri !== false && (!td.tong || td.xong > 0);
+          const lich = tinh && window.lichGhe ? lichGhe.daGhe(g.ten) : '';
+          veLai(); toast(tinh ? 'Đã check-out, xong ' + td.xong + '/' + td.tong + ' việc' + lich : 'Đã check-out nhưng chưa tính vào lịch: ' + (g.dungViTri === false ? 'ngoài vị trí' : 'chưa xong việc nào'));
         });
       });
     };
     viTri.dinhVi().then(gui).catch(() => gui(null));
   }
   function datGhiChu(v) { const g = doc(); if (g) { g.ghiChu = v; ghi(g); } }
-  function moViec(panel) {
-    if (panel === '__donhoi') openAgencyPanel_(currentAgencyForView, panel);
+  function moViec(panel, cot) {
+    if (panel === '__donhoi' || cot !== currentAgencyForView) openAgencyPanel_(cot, panel);
     else if (agencyOpenPanel_ !== panel) showAgencyPanel(panel);
   }
 
@@ -147,19 +154,19 @@
   // ----- Thẻ ở trang đại lý -----
   function theHtml(ten) {
     const g = doc(), dau = '<div id="gheThe" class="bg-white rounded-lg shadow border-l-4 border-blue-600 p-3 mb-3">';
-    if (!g || g.ten !== ten) {
-      const truoc = nhatKy().filter(x => normalizeVN(x.daiLy) === normalizeVN(ten)).slice(0, 3);
+    if (!g || !viTri.cungDaiLy(g.ten, ten)) {
+      const truoc = nhatKy().filter(x => viTri.cungDaiLy(x.daiLy, ten)).slice(0, 3);
       return dau + (g ? '<p class="text-sm mb-2">Bạn đang ghé <b>' + escHtml_(g.ten) + '</b> và chưa check-out.</p><button type="button" data-ten="' + escHtml_(g.ten) + '" onclick="openAgencyPanel_(this.dataset.ten, \'trienkhai\')" class="w-full px-4 py-3 rounded-lg border border-blue-600 text-blue-700 font-semibold">Về đại lý đang ghé</button>'
         : '<button type="button" onclick="gheDaiLy.vao()" class="w-full px-4 py-3 rounded-lg bg-blue-600 text-white font-semibold"><i class="fas fa-map-marker-alt"></i> Check-in tại đại lý này</button>') +
         (truoc.length ? '<details class="mt-2"><summary class="text-sm font-semibold text-gray-700 py-1">Lần ghé gần nhất: ' + gioXem(truoc[0].vao) + '</summary>' + truoc.map(x => dongNhatKy(x)).join('') + '</details>' : '<p class="text-xs text-gray-500 mt-2">Chưa có lần ghé nào được ghi.</p>') + '</div>';
     }
     const td = tienDo(g), nhom = [];
-    td.viec.forEach(function(v) { let n = nhom.find(x => x.ten === v.nhom); if (!n) nhom.push(n = { ten: v.nhom, panel: v.panel, viec: [] }); n.viec.push(v); });
+    td.viec.forEach(function(v) { let n = nhom.find(x => x.ten === v.nhom && x.cot === v.cot); if (!n) nhom.push(n = { ten: v.nhom, panel: v.panel, cot: v.cot, viec: [] }); n.viec.push(v); });
     const hen = window.lichGhe ? lichGhe.viecDaHen(ten) : '';
     return dau + '<div class="flex items-center justify-between gap-2"><p class="font-bold text-sm">Đang ghé từ ' + gioXem(gioGhi(g.luc)) + '</p><p class="text-sm font-bold ' + (td.xong === td.tong ? 'text-green-700' : 'text-blue-700') + '">' + td.xong + '/' + td.tong + ' việc xong</p></div>' +
       '<p class="text-xs mt-0.5 ' + (g.dungViTri === false ? 'text-red-600 font-semibold' : 'text-gray-500') + '">Vị trí lúc vào: ' + escHtml_(g.viTri) + (g.daLuu ? '' : ' · <span class="text-orange-700">chưa lưu lên hệ thống, sẽ lưu khi check-out</span>') + '</p>' +
       (hen ? '<p class="text-sm mt-2 p-2 rounded-lg bg-blue-50">Đã hẹn: ' + escHtml_(hen) + '</p>' : '') +
-      (nhom.length ? nhom.map(n => '<button type="button" data-p="' + n.panel + '" onclick="gheDaiLy.moViec(this.dataset.p)" class="w-full text-left mt-2 p-2 rounded-lg border bg-white"><span class="flex justify-between gap-2 text-sm font-semibold"><span>' + n.ten + '</span><span class="text-teal-700 whitespace-nowrap">' + n.viec.filter(v => v.xong).length + '/' + n.viec.length + ' <i class="fas fa-chevron-right"></i></span></span>' +
+      (nhom.length ? nhom.map(n => '<button type="button" data-p="' + n.panel + '" data-cot="' + escHtml_(n.cot) + '" onclick="gheDaiLy.moViec(this.dataset.p, this.dataset.cot)" class="w-full text-left mt-2 p-2 rounded-lg border bg-white"><span class="flex justify-between gap-2 text-sm font-semibold"><span>' + n.ten + '</span><span class="text-teal-700 whitespace-nowrap">' + n.viec.filter(v => v.xong).length + '/' + n.viec.length + ' <i class="fas fa-chevron-right"></i></span></span>' + (n.cot !== ten ? '<span class="block text-xs text-gray-500">Ở cột: ' + escHtml_(n.cot) + '</span>' : '') +
         n.viec.slice(0, 12).map(v => '<span class="block text-sm ' + (v.xong ? 'text-green-700 line-through' : 'text-gray-700') + '">' + (v.xong ? '✓ ' : '○ ') + escHtml_(v.ten) + '</span>').join('') + (n.viec.length > 12 ? '<span class="block text-xs text-gray-500">và ' + (n.viec.length - 12) + ' việc nữa</span>' : '') + '</button>').join('') +
         '<p class="text-xs text-gray-500 mt-1">Việc tự tick khi bạn làm xong ở đúng mục bên dưới.</p>' : '<p class="text-sm text-gray-600 mt-2">Đại lý này không có việc nào đang mở.</p>') +
       '<textarea id="gheGhiChu" rows="2" maxlength="80" oninput="gheDaiLy.datGhiChu(this.value)" placeholder="Ghi chú: gặp ai, vì sao việc chưa xong..." class="w-full mt-2 px-3 py-2 border rounded-lg text-sm">' + escHtml_(g.ghiChu) + '</textarea>' +

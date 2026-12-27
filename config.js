@@ -14,3 +14,8 @@ window.APP_TUYEN = [
   { ten: "Tăng Nhơn Phú", ma: ["101290", "110198", "109168"] },           // Thiên Lộc, Đặng Ngọc Anh, Đức Truyền
   { ten: "Long Bình", ma: ["101291", "108364", "101292"] }                // Tân Hùng Anh, Hoàng Tiến Phong, Thép Bình Nguyên
 ];
+
+// Số lần ghé mỗi tháng của riêng từng đại lý, theo mã khách hàng. Không ghi thì theo số lần chọn lúc lên lịch.
+// Ví dụ: "101290": 4, "101842": 1
+window.APP_SO_LAN = {
+};

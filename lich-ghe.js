@@ -24,6 +24,8 @@
   const THU = ['CN', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
   const ngayXem = s => { const p = s.split('-'); return THU[new Date(+p[0], p[1] - 1, +p[2]).getDay()] + ' ' + p[2] + '/' + p[1]; };
   const cungTen = (a, b) => normalizeVN(a).trim() === normalizeVN(b).trim();
+  // Mỗi mã khách hàng 1 lượt ghé, dù có nhiều cột tồn kho: lấy tên cột đầu tiên làm đại diện
+  const daiLyCuaToi = () => myAgencies.map(a => a.tenDaiLy).filter((t, i, ds) => ds.findIndex(x => viTri.cungDaiLy(x, t)) === i);
 
   function lichTatCa() {
     const cuaToi = new Set(myAgencies.map(a => normalizeVN(a.tenDaiLy).trim()));
@@ -44,8 +46,7 @@
   }
   // Tuyến khai trong config.js đi trước; đại lý còn lại gom theo khoảng cách
   function chiaTuyen(dsTen) {
-    const maCua = t => { const a = myAgencies.find(x => x.tenDaiLy === t); return a && a.ma ? String(a.ma).trim() : ''; };
-    const tuyen = (window.APP_TUYEN || []).map(t => ({ ten: t.ten, dl: dsTen.filter(x => t.ma.indexOf(maCua(x)) >= 0) })).filter(t => t.dl.length);
+    const tuyen = (window.APP_TUYEN || []).map(t => ({ ten: t.ten, dl: dsTen.filter(x => t.ma.indexOf(viTri.maCua(x)) >= 0) })).filter(t => t.dl.length);
     let con = dsTen.filter(x => !tuyen.some(t => t.dl.indexOf(x) >= 0));
     while (con.length) {
       const dau = con.shift(), goc = viTri.ganNhat(dau, null);
@@ -56,16 +57,28 @@
     }
     return tuyen;
   }
-  function soLanDaCo(ten, thang) { return lichTatCa().filter(l => cungTen(l.ten, ten) && l.ngay.slice(0, 7) === thang).length; }
+  const cachNgay = (a, b) => Math.abs(new Date(a) - new Date(b)) / 86400000;
   function tuXep(thang, ngayDi, soLan) {
-    const ngay = ngayDiDuoc(thang, ngayDi), dong = [];
+    const ngay = ngayDiDuoc(thang, ngayDi), dong = [], dl = daiLyCuaToi(), lich = lichTatCa();
+    if (!ngay.length) return dong;
+    const daCo = new Map(dl.map(t => [t, lich.filter(l => viTri.cungDaiLy(l.ten, t) && l.ngay.slice(0, 7) === thang).map(l => l.ngay)]));
+    const canGhe = t => +(window.APP_SO_LAN || {})[viTri.maCua(t)] || soLan;    // số lần riêng của đại lý, không có thì theo lựa chọn chung
+    const them = function(t, tuyen, n) { dong.push({ ten: t, tuyen: tuyen, ngay: n, viec: '' }); daCo.get(t).push(n); };
+    const tuyenCua = new Map(chiaTuyen(dl).flatMap(t => t.dl.map(x => [x, t.ten])));
     for (let lan = 1; lan <= soLan; lan++) {
       const phan = ngay.slice(Math.floor(ngay.length * (lan - 1) / soLan), Math.floor(ngay.length * lan / soLan));
-      const tuyen = chiaTuyen(myAgencies.map(a => a.tenDaiLy).filter(t => soLanDaCo(t, thang) < lan));
+      const tuyen = chiaTuyen(dl.filter(t => daCo.get(t).length < Math.min(lan, canGhe(t))));
       // Nhiều tuyến hơn số ngày thì có ngày đi 2 tuyến
-      if (phan.length) tuyen.forEach((t, i) => t.dl.forEach(x => dong.push({ ten: x, tuyen: t.ten, ngay: phan[Math.floor(i * phan.length / tuyen.length)], viec: '' })));
+      if (phan.length) tuyen.forEach((t, i) => t.dl.forEach(x => them(x, t.ten, phan[Math.floor(i * phan.length / tuyen.length)])));
     }
-    return dong.sort((a, b) => a.ngay.localeCompare(b.ngay));
+    // Đại lý cần ghé nhiều hơn mức chung: thêm vào ngày cách xa các lượt đã có nhất, bằng nhau thì chọn ngày ít đại lý hơn
+    dl.forEach(function(t) {
+      while (daCo.get(t).length < Math.min(canGhe(t), ngay.length)) {
+        const co = daCo.get(t), xa = n => Math.min.apply(null, co.map(x => cachNgay(x, n)).concat(99)), dong1 = n => dong.filter(d => d.ngay === n).length;
+        them(t, tuyenCua.get(t), ngay.slice().sort((a, b) => xa(b) - xa(a) || dong1(a) - dong1(b) || a.localeCompare(b))[0]);
+      }
+    });
+    return dong.sort((a, b) => a.ngay.localeCompare(b.ngay) || a.tuyen.localeCompare(b.tuyen));
   }
   function thangChon() { const d = new Date(), sau = new Date(d.getFullYear(), d.getMonth() + 1, 1); return [thangChu(d), thangChu(sau)]; }
   function lenLich() {
@@ -124,19 +137,23 @@
     });
   }
 
-  // Gọi từ ghe-dai-ly.js khi lần ghé đủ điều kiện tính: đóng lượt ghé sớm nhất còn mở của đại lý này
+  // Gọi từ ghe-dai-ly.js khi lần ghé đủ điều kiện tính: đóng lượt sớm nhất còn mở của đại lý, trả về câu báo cho Sale.
+  // Mỗi ngày chỉ tính 1 lượt cho 1 đại lý, và không ghé trước lượt còn cách quá DOI_TRONG_NGAY ngày.
   function daGhe(ten) {
-    const l = lichTatCa().find(x => !x.xong && cungTen(x.ten, ten));
-    if (!l) return;
+    const homNay = todayStr_(), conMo = lichTatCa().filter(x => !x.xong && viTri.cungDaiLy(x.ten, ten));
+    const lanHomNay = gheDaiLy.nhatKy().filter(x => (x.ra || '').slice(0, 10) === homNay && viTri.cungDaiLy(x.daiLy, ten) && !/^NGOÀI/.test(x.viTri || '') && !/^xong 0\/[1-9]/.test(x.viec || '')).length;
+    const toi = l => l ? '. Lần tới: ' + ngayXem(l.ngay) : '';
+    if (lanHomNay > 1) return '. Hôm nay đã tính 1 lượt cho đại lý này rồi';
+    const l = conMo[0];
+    if (!l || l.ngay > hanDoi()) return toi(l);
     callServer('setCongViecDaiLyTrangThai', [l.id, 'Đã xong'], function(r) {
       const v = allCongViecDL.find(x => x.id === l.id);
       if (r && r.success && v) { v.trangThai = 'Đã xong'; ve(); }
+      else toast('Chưa đánh dấu được lượt ghé trong lịch, kiểm tra mạng');
     });
+    return toi(conMo[1]);
   }
-  function viecDaHen(ten) { const l = lichTatCa().find(x => !x.xong && cungTen(x.ten, ten)); return l ? l.viec : ''; }
-
-  // Lượt sau lượt vừa ghé (lượt mở sớm nhất là lượt daGhe sẽ đóng)
-  function lanToi(ten) { const l = lichTatCa().filter(x => !x.xong && cungTen(x.ten, ten))[1]; return l ? ngayXem(l.ngay) : ''; }
+  function viecDaHen(ten) { const l = lichTatCa().find(x => !x.xong && viTri.cungDaiLy(x.ten, ten)); return l ? l.viec : ''; }
 
   // ----- Nhắc trên điện thoại: file .ics, mỗi ngày có lịch là 1 sự kiện 8:00 kèm chuông -----
   function taiNhac() {
@@ -165,9 +182,11 @@
   // ----- Hiển thị -----
   // Tối đa VIEC_CHINH việc: công ty yêu cầu gỡ, việc quá hạn, đơn hỏi treo, dán tem, rồi việc còn lại
   function viecChinh(ten) {
-    const g = computeAgencyGroups(ten), viec = g.viecRieng.concat(g.trienKhai).filter(t => !t.done), don = g.donHoi.filter(d => d.trangThai !== 'Đã chốt' && d.trangThai !== 'Không chốt').length;
-    return [].concat(g.thuHoiCty.length ? 'Gỡ ' + g.thuHoiCty.length + ' mã CTY yêu cầu' : [], viec.filter(isQuaHan_).map(t => t.ten + ' (quá hạn)'), don ? 'Xử lý ' + don + ' đơn hỏi' : [],
-      g.temCanThay.length ? 'Dán ' + g.temCanThay.length + ' tem' : [], viec.filter(t => !isQuaHan_(t)).map(t => t.ten)).slice(0, VIEC_CHINH);
+    const nhom = viTri.cotCua(ten).map(computeAgencyGroups), dem = k => nhom.reduce((n, g) => n + g[k].length, 0), khoa = new Set();
+    const viec = [].concat.apply([], nhom.map(g => g.viecRieng.concat(g.trienKhai))).filter(function(t) { const k = t.id || t.ma; if (t.done || khoa.has(k)) return false; khoa.add(k); return true; });
+    const don = nhom.reduce((n, g) => n + g.donHoi.filter(d => d.trangThai !== 'Đã chốt' && d.trangThai !== 'Không chốt').length, 0), go = dem('thuHoiCty'), tem = dem('temCanThay');
+    return [].concat(go ? 'Gỡ ' + go + ' mã CTY yêu cầu' : [], viec.filter(isQuaHan_).map(t => t.ten + ' (quá hạn)'), don ? 'Xử lý ' + don + ' đơn hỏi' : [],
+      tem ? 'Dán ' + tem + ' tem' : [], viec.filter(t => !isQuaHan_(t)).map(t => t.ten)).slice(0, VIEC_CHINH);
   }
   const NUT = 'px-3 py-2 rounded-lg border text-sm font-semibold ';
   function dongLich(l, homNay) {
@@ -185,7 +204,7 @@
     if (!nhap.dong.length) html += '<p class="text-sm text-gray-600 py-2">Tháng này các đại lý đã có đủ lịch.</p>';
     let truoc = '';
     nhap.dong.forEach(function(d, i) {
-      if (d.ngay !== truoc) { html += '<p class="text-sm font-bold mt-3">' + ngayXem(d.ngay) + ' · ' + escHtml_(d.tuyen) + '</p>'; truoc = d.ngay; }
+      if (d.ngay + d.tuyen !== truoc) { html += '<p class="text-sm font-bold mt-3">' + ngayXem(d.ngay) + ' · ' + escHtml_(d.tuyen) + '</p>'; truoc = d.ngay + d.tuyen; }
       html += '<div class="py-2 border-t"><div class="flex items-start justify-between gap-2"><p class="text-sm font-semibold min-w-0">' + escHtml_(d.ten) + '</p><button type="button" onclick="lichGhe.boDong(' + i + ')" ' + (dangLuu ? 'disabled' : '') + ' class="text-xs text-gray-500 underline px-2 py-1">Bỏ</button></div>' +
         '<div class="flex gap-2 mt-1"><input type="date" aria-label="Ngày ghé" value="' + d.ngay + '" min="' + todayStr_() + '" onchange="lichGhe.suaDong(' + i + ', \'ngay\', this.value)" class="px-2 py-1.5 border rounded-lg text-sm"><input type="text" maxlength="100" value="' + escHtml_(d.viec) + '" oninput="lichGhe.suaDong(' + i + ', \'viec\', this.value)" placeholder="Việc thêm (nếu có)" class="flex-1 min-w-0 px-2 py-1.5 border rounded-lg text-sm"></div></div>';
     });
@@ -201,8 +220,7 @@
     const homNay = todayStr_(), thang = homNay.slice(0, 7), lich = lichTatCa(), ghe = gheDaiLy.nhatKy().filter(x => myAgencies.some(a => cungTen(a.tenDaiLy, x.daiLy)));
     const tinh = ghe.filter(x => !/^NGOÀI/.test(x.viTri || ''));
     const denHan = lich.filter(l => l.ngay.slice(0, 7) === thang && (l.ngay <= homNay || l.xong)), daXong = denHan.filter(l => l.xong).length;
-    const cachNgay = s => Math.round((new Date(homNay) - new Date(s.slice(0, 10))) / 86400000);
-    const boQuen = myAgencies.filter(function(a) { const x = tinh.find(y => cungTen(y.daiLy, a.tenDaiLy)); return !x || cachNgay(x.vao) > BO_QUEN_NGAY; }).length;
+    const boQuen = daiLyCuaToi().filter(function(t) { const x = tinh.find(y => viTri.cungDaiLy(y.daiLy, t)); return !x || cachNgay(homNay, x.vao.slice(0, 10)) > BO_QUEN_NGAY; }).length;
     const tre = lich.filter(l => !l.xong && l.ngay < homNay), nay = lich.filter(l => l.ngay === homNay), dangGhe = gheDaiLy.dangGhe();
     let html = '<div class="bg-white rounded-lg shadow p-4 mb-6 border-2 border-blue-200"><h2 class="text-lg font-bold">Lịch ghé đại lý</h2>' +
       '<p class="text-sm text-gray-700">Tháng ' + (+thang.slice(5)) + ': đã ghé <b>' + daXong + '/' + denHan.length + '</b> lượt đến hạn. ' + (boQuen ? '<b class="text-red-600">' + boQuen + ' đại lý quá ' + BO_QUEN_NGAY + ' ngày chưa ghé.</b>' : 'Đại lý nào cũng được ghé trong ' + BO_QUEN_NGAY + ' ngày qua.') + '</p>' +
@@ -217,5 +235,5 @@
   }
   function nhoMo(v) { moThang = v; }
 
-  window.lichGhe = { ve, lenLich, doiCach, suaDong, boDong, huyNhap, luuLich, moDoi, doiNgay, daGhe, viecDaHen, lanToi, taiNhac, nhoMo };
+  window.lichGhe = { ve, lenLich, doiCach, suaDong, boDong, huyNhap, luuLich, moDoi, doiNgay, daGhe, viecDaHen, taiNhac, nhoMo };
 })();

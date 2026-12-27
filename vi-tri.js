@@ -38,9 +38,12 @@
   }
 
   function maCua(ten) {
-    const a = allAgencies.find(x => x.tenDaiLy === ten);
+    const n = chuanTen(ten), a = allAgencies.find(x => chuanTen(x.tenDaiLy) === n);
     return a && a.ma ? String(a.ma).trim() : '';
   }
+  // Một đại lý (1 mã khách hàng) có thể có nhiều cột tồn kho, mỗi cột là một dòng trong allAgencies
+  const cungDaiLy = (a, b) => chuanTen(a) === chuanTen(b) || (!!maCua(a) && maCua(a) === maCua(b));
+  const cotCua = ten => { const ds = allAgencies.map(a => a.tenDaiLy).filter(t => cungDaiLy(t, ten)); return ds.length ? ds : [ten]; };
   function cuaHangCua(ten) {
     if (!theoTen) return [];
     return theoTen.get(chuanTen(ten)) || theoMa.get(maCua(ten)) || [];
@@ -134,7 +137,7 @@
     return '<div class="flex items-center justify-between gap-2 mt-1"><p class="text-xs text-gray-600 min-w-0">📍 ' + (g.km !== null ? '<b class="text-teal-700">' + kmChu(g.km) + '</b> · ' : '') + escHtml_(g.ch.diaChi) + (n > 1 ? ' (+' + (n - 1) + ' cửa hàng)' : '') + '</p>' +
       '<a target="_blank" rel="noopener" href="' + linkDen(g.ch) + '" class="flex-shrink-0 px-2 py-1 text-xs font-semibold text-teal-700 underline">Chỉ đường</a></div>';
   }
-  window.viTri = { dinhVi, ganNhat, kmChu, theHtml, xemKhoangCach, ghiToaDo, copyToaDo, dongHtml };
+  window.viTri = { dinhVi, ganNhat, kmChu, maCua, cungDaiLy, cotCua, cuaHangCua, theHtml, xemKhoangCach, ghiToaDo, copyToaDo, dongHtml };
 
   document.addEventListener('DOMContentLoaded', function() {
     if (!window.APP_DAI_LY_URL) return;
