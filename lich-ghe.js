@@ -318,7 +318,7 @@
     if (!batBuoc && box.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
     if (!myAgencies.length) { box.innerHTML = ''; return; }
     const homNay = todayStr_(), lich = lichTatCa(), mo = lich.filter(l => !l.xong), xong = lich.filter(l => l.xong && l.ngay.slice(0, 7) === homNay.slice(0, 7));
-    let html = '<div class="bg-white rounded-lg shadow p-4 md:p-6 mb-6"><h2 class="text-xl font-bold flex items-center gap-2"><i class="fas fa-calendar-alt text-blue-600"></i> Lịch ghé đại lý</h2>';
+    let html = '<div class="bg-white rounded-lg shadow p-4 md:p-6 mb-6"><h2 class="text-xl font-bold flex items-center gap-2"><i class="fas fa-calendar-alt text-blue-600"></i> Lịch ghé đại lý</h2><p class="text-sm"><a href="huong-dan/lich-ghe.html" target="_blank" rel="noopener" class="text-blue-700 underline">Xem hướng dẫn từng bước</a></p>';
     if (nhap) { box.innerHTML = html + nhapHtml() + '</div>'; return; }
     html += '<button type="button" onclick="lichGhe.lenLich()" class="' + NUT + 'w-full mt-3 bg-blue-600 text-white border-blue-600">Lên lịch tháng</button><button type="button" onclick="lichGhe.moThemLuot()" class="' + NUT + 'w-full mt-2 bg-white text-gray-700">Thêm 1 lượt ghé</button>' + (moThem ? formThem(homNay) : '') +
       (mo.some(l => l.ngay >= homNay) ? '<button type="button" onclick="lichGhe.taiNhac()" class="' + NUT + 'w-full mt-2 bg-white text-gray-700">Tải nhắc 8:00 vào lịch điện thoại</button>' : '');
